@@ -11,9 +11,10 @@ import {
 /**
  * Projects tab → Metrics/KPIs subtab. Implementation/Service projects only.
  *
- * Hours come from NetSuite (/api/metrics/hours, actual time only); deliverables
- * and on-time figures from the ClickUp tasks already on each Project. A
- * "deliverable" is a ClickUp milestone (isMilestone).
+ * Hours come from NetSuite (/api/metrics/hours, actual time only); everything
+ * else from the ClickUp tasks already on each Project. Two groups are counted
+ * separately: deliverables = ClickUp tasks that are NOT milestones (subtasks
+ * included, as in Progress %), and milestones = isMilestone.
  */
 
 type PeriodKey = "thisMonth" | "last3" | "last6" | "last12" | "ytd";
@@ -61,25 +62,37 @@ function periodMonths(p: PeriodKey): string[] {
 
 interface HoursRow { projectId: number; month: string; billable: number; nonBillable: number }
 
+/** Counts for one group (deliverables or milestones). Cancelled items are left out of all of them. */
+interface Group {
+  /** All on the project, and how many are achieved — project to date. */
+  total:     number;
+  done:      number;
+  /** Due in any month of the period (the whole month, future days included), and how many of those are achieved. */
+  due:       number;
+  dueDone:   number;
+  /** Achieved during the period, whatever the due date. */
+  completed: number;
+}
+const ZERO: Group = { total: 0, done: 0, due: 0, dueDone: 0, completed: 0 };
+const addGroup = (a: Group, b: Group): Group => ({
+  total: a.total + b.total, done: a.done + b.done, due: a.due + b.due,
+  dueDone: a.dueDone + b.dueDone, completed: a.completed + b.completed,
+});
+
 interface ProjectStats {
-  project:        Project;
-  hours:          number;
-  billable:       number;
-  /** All milestones on the project (cancelled left out), and how many are achieved. */
-  delivTotal:     number;
-  delivDone:      number;
-  /** Milestones due in any month of the period (the whole month, future days included). */
-  delivDue:       number;
-  delivAchieved:  number;
-  /** Milestones achieved during the period, whatever their due date. */
-  delivCompleted: number;
+  project:         Project;
+  hours:           number;
+  billable:        number;
+  deliv:           Group;
+  ms:              Group;
   finishedWithDue: number;
-  onTime:         number;
-  overdue:        number;
-  hasTasks:       boolean;
+  onTime:          number;
+  overdue:         number;
+  hasTasks:        boolean;
 }
 
-type SortKey = "project" | "pm" | "budget" | "work" | "spi" | "deliv" | "delivPeriod" | "hours" | "billPct" | "overdue";
+type SortKey = "project" | "pm" | "budget" | "work" | "spi" | "deliv" | "delivPeriod" | "ms" | "msPeriod"
+             | "hours" | "billPct" | "overdue";
 
 const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : null);
 const fmtPct = (v: number | null) => (v === null ? "—" : `${v}%`);
@@ -101,6 +114,18 @@ export function ProjectMetrics({ projects }: { projects: Project[] }) {
   const to      = isoDay(new Date());
   const monthSet = useMemo(() => new Set(months), [months]);
   const inPeriod = (ms: number | null) => ms !== null && ms >= fromMs && dayOf(ms) <= todayMs;
+  const dueInPeriod = (t: CUTask) => !!t.due_date && monthSet.has(monthKey(new Date(parseInt(t.due_date))));
+  const groupOf = (items: CUTask[]): Group => {
+    const live = items.filter(t => !isCancelled(t));
+    const due  = live.filter(dueInPeriod);
+    return {
+      total:     live.length,
+      done:      live.filter(isAchieved).length,
+      due:       due.length,
+      dueDone:   due.filter(isAchieved).length,
+      completed: live.filter(t => isAchieved(t) && inPeriod(finishedAt(t))).length,
+    };
+  };
 
   const idsKey = projects.map(p => p.id).sort((a, b) => a - b).join(",");
 
@@ -127,9 +152,6 @@ export function ProjectMetrics({ projects }: { projects: Project[] }) {
     const hours    = billable + h.reduce((s, r) => s + r.nonBillable, 0);
 
     const tasks = project.tasks ?? [];
-    // Deliverables = milestones, cancelled ones left out of every count.
-    const deliv = tasks.filter(t => isMilestone(t) && !isCancelled(t));
-    const due   = deliv.filter(t => t.due_date && monthSet.has(monthKey(new Date(parseInt(t.due_date)))));
 
     // On time: finished in the period, on or before its due DAY.
     const finished = tasks.filter(t => isAchieved(t) && t.due_date && inPeriod(finishedAt(t)));
@@ -140,11 +162,8 @@ export function ProjectMetrics({ projects }: { projects: Project[] }) {
 
     return {
       project, hours, billable,
-      delivTotal:     deliv.length,
-      delivDone:      deliv.filter(isAchieved).length,
-      delivDue:       due.length,
-      delivAchieved:  due.filter(isAchieved).length,
-      delivCompleted: deliv.filter(t => isAchieved(t) && inPeriod(finishedAt(t))).length,
+      deliv: groupOf(tasks.filter(t => !isMilestone(t))),
+      ms:    groupOf(tasks.filter(isMilestone)),
       finishedWithDue: finished.length,
       onTime, overdue,
       hasTasks: tasks.length > 0,
@@ -155,12 +174,10 @@ export function ProjectMetrics({ projects }: { projects: Project[] }) {
   // ── Portfolio totals ───────────────────────────────────────────────────────
   const tot = stats.reduce((a, s) => ({
     hours: a.hours + s.hours, billable: a.billable + s.billable,
-    delivTotal: a.delivTotal + s.delivTotal, delivDone: a.delivDone + s.delivDone,
-    delivDue: a.delivDue + s.delivDue, delivAchieved: a.delivAchieved + s.delivAchieved,
-    delivCompleted: a.delivCompleted + s.delivCompleted,
+    deliv: addGroup(a.deliv, s.deliv), ms: addGroup(a.ms, s.ms),
     finishedWithDue: a.finishedWithDue + s.finishedWithDue, onTime: a.onTime + s.onTime,
     overdue: a.overdue + s.overdue,
-  }), { hours: 0, billable: 0, delivTotal: 0, delivDone: 0, delivDue: 0, delivAchieved: 0, delivCompleted: 0, finishedWithDue: 0, onTime: 0, overdue: 0 });
+  }), { hours: 0, billable: 0, deliv: ZERO, ms: ZERO, finishedWithDue: 0, onTime: 0, overdue: 0 });
 
   // ── Chart data ─────────────────────────────────────────────────────────────
   const hoursChart = months.map(m => {
@@ -176,29 +193,34 @@ export function ProjectMetrics({ projects }: { projects: Project[] }) {
   });
 
   // Due: by due month. Achieved: by the month it was finished, whatever its due date.
-  const allDeliv = projects.flatMap(p => p.tasks ?? []).filter(t => isMilestone(t) && !isCancelled(t));
-  const delivChart = months.map(m => {
-    const due = allDeliv.filter(t => t.due_date && monthKey(new Date(parseInt(t.due_date))) === m).length;
-    const achieved = allDeliv.filter(t => {
+  const allLive = projects.flatMap(p => p.tasks ?? []).filter(t => !isCancelled(t));
+  const dueChart = (items: CUTask[]) => months.map(m => ({
+    month: monthLabel(m),
+    due: items.filter(t => t.due_date && monthKey(new Date(parseInt(t.due_date))) === m).length,
+    achieved: items.filter(t => {
       const f = isAchieved(t) ? finishedAt(t) : null;
       return f !== null && monthKey(new Date(f)) === m;
-    }).length;
-    return { month: monthLabel(m), due, achieved };
-  });
+    }).length,
+  }));
+  const delivChart = dueChart(allLive.filter(t => !isMilestone(t)));
+  const msChart    = dueChart(allLive.filter(isMilestone));
 
   // ── Table ──────────────────────────────────────────────────────────────────
+  const ratio = (n: number, d: number) => (d > 0 ? n / d : -1);
   const sortVal = (s: ProjectStats): number | string => {
     switch (sortKey) {
-      case "project": return s.project.label.toLowerCase();
-      case "pm":      return s.project.pm.toLowerCase();
-      case "budget":  return s.project.budget_hours > 0 ? s.project.burnRate : -1;
-      case "work":    return s.project.pct;
-      case "spi":     return s.project.budget_hours > 0 ? s.project.spi : 99;
-      case "deliv":   return s.delivTotal > 0 ? s.delivDone / s.delivTotal : -1;
-      case "delivPeriod": return s.delivDue > 0 ? s.delivAchieved / s.delivDue : -1;
-      case "hours":   return s.hours;
-      case "billPct": return s.hours > 0 ? s.billable / s.hours : -1;
-      case "overdue": return s.overdue;
+      case "project":     return s.project.label.toLowerCase();
+      case "pm":          return s.project.pm.toLowerCase();
+      case "budget":      return s.project.budget_hours > 0 ? s.project.burnRate : -1;
+      case "work":        return s.project.pct;
+      case "spi":         return s.project.budget_hours > 0 ? s.project.spi : 99;
+      case "deliv":       return ratio(s.deliv.done, s.deliv.total);
+      case "delivPeriod": return ratio(s.deliv.dueDone, s.deliv.due);
+      case "ms":          return ratio(s.ms.done, s.ms.total);
+      case "msPeriod":    return ratio(s.ms.dueDone, s.ms.due);
+      case "hours":       return s.hours;
+      case "billPct":     return s.hours > 0 ? s.billable / s.hours : -1;
+      case "overdue":     return s.overdue;
     }
   };
   const rows = [...stats].sort((a, b) => {
@@ -222,8 +244,8 @@ export function ProjectMetrics({ projects }: { projects: Project[] }) {
   };
   const td: React.CSSProperties = { padding: "8px 10px", fontSize: 12, color: C.textMid, borderBottom: `1px solid ${C.border}` };
   const num: React.CSSProperties = { ...td, fontFamily: C.mono, textAlign: "right" };
-  const Th = ({ k, label, right }: { k: SortKey; label: string; right?: boolean }) => (
-    <th style={{ ...th, textAlign: right ? "right" : "left" }} onClick={() => clickSort(k)}>
+  const Th = ({ k, label, right, title }: { k: SortKey; label: string; right?: boolean; title?: string }) => (
+    <th style={{ ...th, textAlign: right ? "right" : "left" }} onClick={() => clickSort(k)} title={title}>
       {label}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
     </th>
   );
@@ -240,6 +262,33 @@ export function ProjectMetrics({ projects }: { projects: Project[] }) {
     flex: "1 1 420px", minWidth: 0, border: `1px solid ${C.border}`, borderRadius: 10, padding: "14px 16px",
   };
   const tooltipStyle = { background: "#fff", border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 };
+
+  const dueBox = (title: string, what: string, data: ReturnType<typeof dueChart>, color: string) => (
+    <div style={chartBox}>
+      <div style={{ fontWeight: 700, fontSize: 14, color: C.text }}>{title}</div>
+      <div style={{ fontSize: 11, color: C.textSub, marginTop: 2, marginBottom: 8 }}>{what} · due by due month, achieved by the month finished</div>
+      <ResponsiveContainer width="100%" height={260}>
+        <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barGap={2} barCategoryGap="28%">
+          <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
+          <XAxis dataKey="month" tick={{ fontSize: 11, fill: C.textSub }} axisLine={false} tickLine={false} />
+          <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: C.textSub }} axisLine={false} tickLine={false} />
+          <Tooltip contentStyle={tooltipStyle} />
+          <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} />
+          <Bar dataKey="due"      name="Due"      fill={C.mid} radius={[3, 3, 0, 0]} />
+          <Bar dataKey="achieved" name="Achieved" fill={color} radius={[3, 3, 0, 0]} />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+
+  const groupCells = (g: Group) => (
+    <>
+      <td style={num} title={g.total ? `${pct(g.done, g.total)}% achieved` : undefined}>
+        {g.total ? `${g.done} / ${g.total}` : "—"}
+      </td>
+      <td style={num}>{g.due ? `${g.dueDone} / ${g.due}` : "—"}</td>
+    </>
+  );
 
   return (
     <div style={{ padding: "16px 22px 22px" }}>
@@ -260,13 +309,19 @@ export function ProjectMetrics({ projects }: { projects: Project[] }) {
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
         <Kpi label="Hours logged" value={fmtH(tot.hours)} sub={`${fmtH(tot.billable)} billable · ${fmtH(tot.hours - tot.billable)} non-billable`} />
         <Kpi label="Billable %" value={fmtPct(pct(tot.billable, tot.hours))} sub="of hours logged in the period" />
-        <Kpi label="Deliverables due in period" value={`${tot.delivAchieved} / ${tot.delivDue}`}
-          sub={`achieved of those due · ${tot.delivCompleted} completed in the period`} />
-        <Kpi label="Deliverables overall" value={`${tot.delivDone} / ${tot.delivTotal}`}
-          sub={tot.delivTotal ? `${pct(tot.delivDone, tot.delivTotal)}% achieved, project to date` : "no milestones in ClickUp"} />
         <Kpi label="On-time %" value={fmtPct(pct(tot.onTime, tot.finishedWithDue))}
           sub={`${tot.onTime} of ${tot.finishedWithDue} tasks finished by their due date`} />
         <Kpi label="Overdue tasks" value={String(tot.overdue)} sub="open tasks past their due date, today" />
+      </div>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
+        <Kpi label="Deliverables due in period" value={`${tot.deliv.dueDone} / ${tot.deliv.due}`}
+          sub={`achieved of those due · ${tot.deliv.completed} completed in the period`} />
+        <Kpi label="Deliverables overall" value={`${tot.deliv.done} / ${tot.deliv.total}`}
+          sub={`${fmtPct(pct(tot.deliv.done, tot.deliv.total))} achieved, project to date`} />
+        <Kpi label="Milestones due in period" value={`${tot.ms.dueDone} / ${tot.ms.due}`}
+          sub={`achieved of those due · ${tot.ms.completed} completed in the period`} />
+        <Kpi label="Milestones overall" value={`${tot.ms.done} / ${tot.ms.total}`}
+          sub={tot.ms.total ? `${pct(tot.ms.done, tot.ms.total)}% achieved, project to date` : "no milestones in ClickUp"} />
       </div>
 
       {/* Charts */}
@@ -290,21 +345,8 @@ export function ProjectMetrics({ projects }: { projects: Project[] }) {
             </ComposedChart>
           </ResponsiveContainer>
         </div>
-        <div style={chartBox}>
-          <div style={{ fontWeight: 700, fontSize: 14, color: C.text }}>Deliverables due vs achieved</div>
-          <div style={{ fontSize: 11, color: C.textSub, marginTop: 2, marginBottom: 8 }}>ClickUp milestones · due by due month, achieved by the month finished</div>
-          <ResponsiveContainer width="100%" height={260}>
-            <BarChart data={delivChart} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barGap={2} barCategoryGap="28%">
-              <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
-              <XAxis dataKey="month" tick={{ fontSize: 11, fill: C.textSub }} axisLine={false} tickLine={false} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: C.textSub }} axisLine={false} tickLine={false} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} />
-              <Bar dataKey="due"      name="Due"      fill={C.mid}    radius={[3, 3, 0, 0]} />
-              <Bar dataKey="achieved" name="Achieved" fill={C.purple} radius={[3, 3, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
+        {dueBox("Deliverables due vs achieved", "ClickUp tasks (not milestones)", delivChart, C.teal)}
+        {dueBox("Milestones due vs achieved", "ClickUp milestones", msChart, C.purple)}
       </div>
 
       {/* Per-project table */}
@@ -312,16 +354,18 @@ export function ProjectMetrics({ projects }: { projects: Project[] }) {
         <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: C.font }}>
           <thead style={{ background: C.alt }}>
             <tr>
-              <Th k="project" label="Project" />
-              <Th k="pm"      label="PM" />
-              <Th k="budget"  label="Budget used" right />
-              <Th k="work"    label="Work done" right />
-              <Th k="spi"     label="Schedule index" right />
-              <Th k="deliv"   label="Deliverables" right />
-              <Th k="delivPeriod" label="Due in period" right />
-              <Th k="hours"   label="Hours" right />
-              <Th k="billPct" label="Billable %" right />
-              <Th k="overdue" label="Overdue" right />
+              <Th k="project"     label="Project" />
+              <Th k="pm"          label="PM" />
+              <Th k="budget"      label="Budget used" right />
+              <Th k="work"        label="Work done" right />
+              <Th k="spi"         label="Schedule index" right />
+              <Th k="deliv"       label="Deliverables" right title="Achieved / all deliverables (tasks), project to date" />
+              <Th k="delivPeriod" label="Deliv. due" right title="Achieved / deliverables due in the period" />
+              <Th k="ms"          label="Milestones" right title="Achieved / all milestones, project to date" />
+              <Th k="msPeriod"    label="MS due" right title="Achieved / milestones due in the period" />
+              <Th k="hours"       label="Hours" right />
+              <Th k="billPct"     label="Billable %" right />
+              <Th k="overdue"     label="Overdue" right />
             </tr>
           </thead>
           <tbody>
@@ -343,10 +387,8 @@ export function ProjectMetrics({ projects }: { projects: Project[] }) {
                     title="Work done ÷ budget used. Below 1 = burning hours faster than delivering.">
                     {hasBudget && s.hasTasks ? p.spi.toFixed(2) : "—"}
                   </td>
-                  <td style={num} title={s.delivTotal ? `${pct(s.delivDone, s.delivTotal)}% achieved` : undefined}>
-                    {s.delivTotal ? `${s.delivDone} / ${s.delivTotal}` : "—"}
-                  </td>
-                  <td style={num}>{s.delivDue ? `${s.delivAchieved} / ${s.delivDue}` : "—"}</td>
+                  {groupCells(s.deliv)}
+                  {groupCells(s.ms)}
                   <td style={num}>{fmtH(s.hours)}</td>
                   <td style={num}>{fmtPct(pct(s.billable, s.hours))}</td>
                   <td style={{ ...num, color: s.overdue ? C.red : C.textMid, fontWeight: s.overdue ? 600 : 400 }}>{s.overdue}</td>
@@ -354,13 +396,13 @@ export function ProjectMetrics({ projects }: { projects: Project[] }) {
               );
             })}
             {rows.length === 0 && (
-              <tr><td colSpan={10}style={{ ...td, textAlign: "center", padding: 24, color: C.textSub }}>No projects match the filters.</td></tr>
+              <tr><td colSpan={12} style={{ ...td, textAlign: "center", padding: 24, color: C.textSub }}>No projects match the filters.</td></tr>
             )}
           </tbody>
         </table>
       </div>
       <div style={{ fontSize: 11, color: C.textSub, marginTop: 8 }}>
-        Deliverables = ClickUp milestones; achieved = done/complete/completed/closed; cancelled ones are left out. Budget used, Work done and Deliverables are project to date; Due in period counts milestones due in the period's months (achieved / due); Hours and Billable % cover the period (NetSuite actual time).
+        Deliverables = ClickUp tasks that are not milestones (subtasks included); Milestones = ClickUp milestones. Achieved = done/complete/completed/closed; cancelled items are left out. Budget used, Work done, Deliverables and Milestones are project to date; "due" columns count items due in the period&apos;s months (achieved / due). Hours and Billable % cover the period (NetSuite actual time).
       </div>
     </div>
   );
