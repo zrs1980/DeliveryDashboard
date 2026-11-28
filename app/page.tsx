@@ -651,7 +651,7 @@ export default function DashboardPage() {
                 </div>
               </div>
               {apScope === "metrics" ? (
-                <ProjectMetrics projects={shown} />
+                <ProjectMetrics projects={shown} phases={phases} cases={cases} />
               ) : apScope === "support" && support.loading ? (
                 <div style={{ padding: "28px 22px", fontSize: 13, color: C.textSub }}>Loading support projects…</div>
               ) : apScope === "support" && support.error ? (

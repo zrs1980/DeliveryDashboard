@@ -40,6 +40,8 @@ export interface CUTask {
   // by the weekly status report to work out what actually closed inside the week.
   date_closed?: string | null;
   date_done?: string | null;
+  /** When the task was created — the Metrics/KPIs cycle time starts here. */
+  date_created?: string | null;
   date_updated?: string | null;
   dependencies?: Array<{ task_id: string; depends_on: string; type: number }>;
   // ClickUp's own priority: "urgent" | "high" | "normal" | "low", with orderindex
