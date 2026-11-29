@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runSuiteQLAll } from "@/lib/netsuite";
-import { getStaffRoster, nameFor } from "@/lib/roster";
+import { getStaffRoster } from "@/lib/roster";
 
 export const revalidate = 0;
 
@@ -92,7 +92,8 @@ export async function GET(req: NextRequest) {
       row.utilized   += parseFloat(r.utilized_hours)   || 0;
       row.productive += parseFloat(r.productive_hours) || 0;
       byKey.set(key, row);
-      employees[r.employee_id] ??= nameFor(roster, r.employee_id);
+      const known = roster.byId[parseInt(r.employee_id)];
+      if (known) employees[r.employee_id] ??= known.name;
     }
 
     // ── Pending approval ──────────────────────────────────────────────────────
@@ -133,7 +134,7 @@ export async function GET(req: NextRequest) {
     try {
       const rows = await runSuiteQLAll<{
         employee_id: string; project_id: string; start_day: string; end_day: string;
-        percentoftime: string | null; numberhours: string | null;
+        percentoftime: string | null; numberhours: string | null; resource_name: string | null;
       }>(`
         SELECT
           ra.allocationResource                AS employee_id,
@@ -141,7 +142,8 @@ export async function GET(req: NextRequest) {
           TO_CHAR(ra.startDate, 'YYYY-MM-DD')  AS start_day,
           TO_CHAR(ra.endDate,   'YYYY-MM-DD')  AS end_day,
           ra.percentOfTime,
-          ra.numberHours
+          ra.numberHours,
+          BUILTIN.DF(ra.allocationResource)    AS resource_name
         FROM resourceallocation ra
         WHERE ra.project IN (${ids})
           AND ra.endDate   >= TO_DATE('${nsDate(from)}', 'MM/DD/YYYY')
@@ -166,13 +168,36 @@ export async function GET(req: NextRequest) {
           const row = acc.get(key) ?? { projectId: parseInt(r.project_id), employeeId: parseInt(r.employee_id), month, hours: 0 };
           row.hours += perDay;
           acc.set(key, row);
-          employees[r.employee_id] ??= nameFor(roster, r.employee_id);
         }
+        // An allocation can be booked to a generic resource or vendor, which the
+        // staff roster (employees only) doesn't know — take NetSuite's own name.
+        const resourceName = (r.resource_name ?? "").trim();
+        if (!employees[r.employee_id] && resourceName) employees[r.employee_id] = resourceName;
       }
       planned = [...acc.values()];
     } catch (e) {
       console.error("[/api/metrics/hours] planned:", e);
       plannedError = errMsg(e);
+    }
+
+    // Anyone still unnamed: look them up as an entity (employee, vendor, generic
+    // resource…). Non-fatal — the page falls back to "Employee #id".
+    const unnamed = [...new Set([
+      ...[...byKey.values()].map(r => r.employeeId),
+      ...(planned ?? []).map(r => r.employeeId),
+    ])].filter(id => !employees[String(id)]);
+    if (unnamed.length > 0) {
+      try {
+        const rows = await runSuiteQLAll<{ id: string; altname: string | null; entityid: string | null }>(`
+          SELECT id, altname, entityid FROM entity WHERE id IN (${unnamed.join(",")})
+        `);
+        for (const r of rows) {
+          const name = (r.altname ?? "").trim() || (r.entityid ?? "").trim();
+          if (name) employees[r.id] = name;
+        }
+      } catch (e) {
+        console.error("[/api/metrics/hours] name lookup:", e);
+      }
     }
 
     return NextResponse.json({ rows: [...byKey.values()], employees, pending, pendingError, planned, plannedError });
