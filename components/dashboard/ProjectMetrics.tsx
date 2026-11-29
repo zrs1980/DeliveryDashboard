@@ -376,7 +376,7 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
       const finished = created.filter(t => isFinishedForProgress(t) && (finishedAt(t) ?? todayMs) <= end);
       const progress = created.length ? Math.round((finished.length / created.length) * 100) : 0;
       const used = budget > 0 ? Math.max(0, Math.round(((trendP.actual - after) / budget) * 100)) : 0;
-      return { month: monthLabel(m), progress, used, gap: used - progress };
+      return { month: monthLabel(m), progress, used, gap: progress - used };
     });
   })();
 
@@ -704,7 +704,7 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
           )}
         </div>
         <div style={{ fontSize: 11, color: C.textSub, marginTop: 2, marginBottom: 8 }}>
-          At each month end · bars = gap (budget used − progress, points): red = burning budget faster than delivering
+          At each month end · bars = gap (progress − budget used, points): negative/red = burning budget faster than delivering
         </div>
         {trendP ? (
           <ResponsiveContainer width="100%" height={280}>
@@ -717,7 +717,7 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
               <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} />
               <ReferenceLine y={0} stroke={C.mid} />
               <Bar dataKey="gap" name="Gap" barSize={18} radius={[3, 3, 0, 0]}>
-                {trendChart.map((d, i) => <Cell key={i} fill={d.gap > 0 ? C.redBd : C.greenBd} />)}
+                {trendChart.map((d, i) => <Cell key={i} fill={d.gap < 0 ? C.redBd : C.greenBd} />)}
               </Bar>
               <Line dataKey="used"     name="Budget used" stroke={C.blue} strokeWidth={2} dot={{ r: 3 }} />
               <Line dataKey="progress" name="Progress"    stroke={C.teal} strokeWidth={2} dot={{ r: 3 }} />
