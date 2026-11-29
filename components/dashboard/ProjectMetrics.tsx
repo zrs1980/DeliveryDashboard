@@ -1,11 +1,11 @@
 "use client";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { C } from "@/lib/constants";
-import { isMilestone, startOfToday } from "@/lib/clickup";
+import { isFinishedForProgress, isMilestone, startOfToday } from "@/lib/clickup";
 import { isOpenCase, caseMatchesProject, type TaskCase } from "@/components/dashboard/TaskCases";
 import type { CUTask, Project, ProjectHealth, ProjectPhase } from "@/lib/types";
 import {
-  BarChart, Bar, ComposedChart, Line, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid,
+  BarChart, Bar, ComposedChart, Line, Cell, ReferenceLine, XAxis, YAxis, CartesianGrid,
   Tooltip, Legend, ResponsiveContainer,
 } from "recharts";
 
@@ -180,6 +180,7 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
   const [sortKey, setSortKey] = useState("project");
   const [sortAsc, setSortAsc] = useState(true);
   const [phaseProject, setPhaseProject] = useState<number | null>(null);
+  const [trendProject, setTrendProject] = useState<number | null>(null);
 
   const months  = useMemo(() => periodMonths(period), [period]);
   const [fy, fm] = months[0].split("-").map(Number);
@@ -311,13 +312,9 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
     cycleCount: sumBy(stats, s => s.cycleCount),
     estMs:      sumBy(stats, s => s.estMs),
     spentMs:    sumBy(stats, s => s.spentMs),
-    openCases:  sumBy(stats, s => s.openCases),
-    meetings:   sumBy(stats, s => s.meetings),
   };
   const runsOutEarly = stats.filter(s => s.runoutMs !== null && s.project.goliveDate
     && s.runoutMs < Date.parse(s.project.goliveDate)).length;
-  const goLiveSoon = stats.filter(s => s.project.daysLeft !== null && s.project.daysLeft >= 0 && s.project.daysLeft <= 30).length;
-  const pastGoLive = stats.filter(s => s.project.isOverdue).length;
 
   // ── Chart data ─────────────────────────────────────────────────────────────
   const hoursChart = months.map(m => {
@@ -351,9 +348,37 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
   const delivChart = dueChart(allLive.filter(t => !isMilestone(t)));
   const msChart    = dueChart(allLive.filter(isMilestone));
 
-  const healthChart = (Object.keys(HEALTH) as ProjectHealth[])
-    .map(h => ({ key: h, name: HEALTH[h].label, value: projects.filter(p => (p.health ?? "unset") === h).length }))
-    .filter(d => d.value > 0);
+  // ── Progress vs budget, month by month (one project) ───────────────────────
+  // Rebuilt backwards from today's figures, as at each month end (today for the
+  // current month), so the last point always equals Work done / Budget used.
+  //  - Budget used: today's consumed hours minus what was consumed after that
+  //    month (billable hours, or all hours where none are billable — the runway
+  //    rule), over the same budget the Budget used column divides by.
+  //  - Progress: tasks finished by then ÷ tasks created by then, finished as
+  //    Progress % counts it (cancelled included).
+  const trendProjects = projects
+    .filter(p => p.budget_hours > 0 && (p.tasks ?? []).length > 0)
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const trendP = trendProjects.find(p => p.id === trendProject) ?? trendProjects[0] ?? null;
+  const trendChart = (() => {
+    if (!trendP) return [];
+    const st = stats.find(s => s.project.id === trendP.id);
+    const rows = data.rows.filter(r => r.projectId === trendP.id);
+    const useBillable = (st?.billable ?? 0) > 0;
+    const consumedIn = (m: string) => sumBy(rows.filter(r => r.month === m), r => (useBillable ? r.billable : r.total));
+    const budget = trendP.actual + trendP.rem;
+    const tasks = trendP.tasks ?? [];
+    return months.map((m, i) => {
+      const [y, mo] = m.split("-").map(Number);
+      const end = Math.min(new Date(y, mo, 1).getTime() - 1, todayMs + DAY_MS - 1);
+      const after = sumBy(months.slice(i + 1), consumedIn);
+      const created  = tasks.filter(t => (msOf(t.date_created) ?? 0) <= end);
+      const finished = created.filter(t => isFinishedForProgress(t) && (finishedAt(t) ?? todayMs) <= end);
+      const progress = created.length ? Math.round((finished.length / created.length) * 100) : 0;
+      const used = budget > 0 ? Math.max(0, Math.round(((trendP.actual - after) / budget) * 100)) : 0;
+      return { month: monthLabel(m), progress, used, gap: used - progress };
+    });
+  })();
 
   // ── Consultants ────────────────────────────────────────────────────────────
   const consultants = useMemo(() => {
@@ -601,7 +626,6 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
         <Kpi label="Hours logged" value={fmtH(tot.hours)} sub={`${fmtH(tot.billable)} billable · ${fmtH(tot.hours - tot.billable)} non-billable`} />
         <Kpi label="Billable %" value={fmtPct(pct(tot.billable, tot.hours))} sub="of hours logged" />
         <Kpi label="Utilized %" value={fmtPct(pct(tot.utilized, tot.hours))} sub={`${fmtH(tot.utilized)} h utilized`} />
-        <Kpi label="Productive %" value={fmtPct(pct(tot.productive, tot.hours))} sub={`${fmtH(tot.productive)} h productive`} />
         <Kpi label="Actual vs plan" value={fmtPct(pct(tot.hours, tot.planned))}
           sub={data.planned ? `${fmtH(tot.hours)} of ${fmtH(tot.planned)} h allocated` : "planned hours unavailable"} />
         <Kpi label="Pending approval" value={data.pending ? `${fmtH(tot.pending)} h` : "—"}
@@ -631,12 +655,8 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
           sub={`${fmtPct(pct(tot.blocked, tot.openTasks))} of ${tot.openTasks} open tasks`} />
         <Kpi label="Waiting on client" value={String(tot.clientPending)} tone={tot.clientPending ? C.orange : undefined}
           sub={`${fmtPct(pct(tot.clientPending, tot.openTasks))} of open tasks`} />
-        <Kpi label="Open cases" value={String(tot.openCases)} sub="NetSuite support cases" />
         <Kpi label="Budget out before go-live" value={String(runsOutEarly)} tone={runsOutEarly ? C.red : undefined}
           sub="projects, at this period's burn" />
-        <Kpi label="Go-lives" value={String(goLiveSoon)} sub={`in the next 30 days · ${pastGoLive} past go-live`}
-          tone={pastGoLive ? C.red : undefined} />
-        <Kpi label="Meetings" value={meetings ? String(tot.meetings) : "—"} sub="processed in the period (Fireflies)" />
       </KpiRow>
 
       {/* Charts */}
@@ -671,15 +691,41 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
         <ChartCard title="Milestones due vs achieved" sub="ClickUp milestones · due by due month, achieved by the month finished">
           {dueBars(msChart, C.purple)}
         </ChartCard>
-        <ChartCard title="Project health" sub="Status set on the Implementation/Service list">
-          <PieChart>
-            <Pie data={healthChart} dataKey="value" nameKey="name" innerRadius={60} outerRadius={95} paddingAngle={2}
-              label={({ name, value }) => `${name}: ${value}`}>
-              {healthChart.map(d => <Cell key={d.key} fill={HEALTH[d.key].color} />)}
-            </Pie>
-            <Tooltip contentStyle={tooltipStyle} />
-          </PieChart>
-        </ChartCard>
+      </div>
+
+      {/* Progress vs budget */}
+      <div style={{ ...chartBox, marginBottom: 18 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ fontWeight: 700, fontSize: 14, color: C.text }}>Progress vs budget used</div>
+          {trendProjects.length > 0 && (
+            <select value={trendP?.id ?? ""} onChange={e => setTrendProject(parseInt(e.target.value))} style={selStyle}>
+              {trendProjects.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+          )}
+        </div>
+        <div style={{ fontSize: 11, color: C.textSub, marginTop: 2, marginBottom: 8 }}>
+          At each month end · bars = gap (budget used − progress, points): red = burning budget faster than delivering
+        </div>
+        {trendP ? (
+          <ResponsiveContainer width="100%" height={280}>
+            <ComposedChart data={trendChart} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
+              <XAxis dataKey="month" tick={axisTick} axisLine={false} tickLine={false} />
+              <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={v => `${v}%`} />
+              <Tooltip contentStyle={tooltipStyle}
+                formatter={(v, name) => [name === "Gap" ? `${Number(v) > 0 ? "+" : ""}${v} pts` : `${v}%`, name]} />
+              <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} />
+              <ReferenceLine y={0} stroke={C.mid} />
+              <Bar dataKey="gap" name="Gap" barSize={18} radius={[3, 3, 0, 0]}>
+                {trendChart.map((d, i) => <Cell key={i} fill={d.gap > 0 ? C.redBd : C.greenBd} />)}
+              </Bar>
+              <Line dataKey="used"     name="Budget used" stroke={C.blue} strokeWidth={2} dot={{ r: 3 }} />
+              <Line dataKey="progress" name="Progress"    stroke={C.teal} strokeWidth={2} dot={{ r: 3 }} />
+            </ComposedChart>
+          </ResponsiveContainer>
+        ) : (
+          <div style={{ fontSize: 12, color: C.textSub, padding: "12px 0" }}>No project shown has both a budget and ClickUp tasks.</div>
+        )}
       </div>
 
       {/* Per-project table */}
