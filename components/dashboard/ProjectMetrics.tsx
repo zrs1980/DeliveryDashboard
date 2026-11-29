@@ -2,8 +2,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { C } from "@/lib/constants";
 import { isFinishedForProgress, isMilestone, startOfToday } from "@/lib/clickup";
-import { isOpenCase, caseMatchesProject, type TaskCase } from "@/components/dashboard/TaskCases";
-import type { CUTask, Project, ProjectHealth, ProjectPhase } from "@/lib/types";
+import type { CUTask, Project, ProjectPhase } from "@/lib/types";
 import {
   BarChart, Bar, ComposedChart, Line, Cell, ReferenceLine, XAxis, YAxis, CartesianGrid,
   Tooltip, Legend, ResponsiveContainer,
@@ -18,8 +17,7 @@ import {
  *    (resource allocation) hours.
  *  - ClickUp tasks already on each Project. Deliverables = tasks that are NOT
  *    milestones (subtasks included, as in Progress %); milestones = isMilestone.
- *  - NetSuite phases and support cases the dashboard already loads.
- *  - Process-meeting history (/api/meetings/processing) for meetings per project.
+ *  - NetSuite phases the dashboard already loads.
  */
 
 type PeriodKey = "thisMonth" | "last3" | "last6" | "last12" | "ytd";
@@ -87,7 +85,6 @@ interface MetricsData {
 }
 const EMPTY: MetricsData = { rows: [], employees: {}, pending: [], planned: [] };
 
-interface MeetingRow { project_ns_id: string | null; meeting_date: string | null }
 
 // ─── Derived figures ──────────────────────────────────────────────────────────
 
@@ -127,11 +124,6 @@ interface ProjectStats {
   /** Sum of days from creation to finish over `cycleCount` deliverables finished in the period. */
   cycleDays:       number;
   cycleCount:      number;
-  /** Logged vs estimated time on achieved tasks that carry an estimate (ms). */
-  estMs:           number;
-  spentMs:         number;
-  openCases:       number;
-  meetings:        number;
   /** Months of budget left at the period's burn; null = no budget or no burn. */
   runwayMonths:    number | null;
   runoutMs:        number | null;
@@ -143,19 +135,6 @@ const fmtPct = (v: number | null) => (v === null ? "—" : `${v}%`);
 const fmtH = (h: number) => h.toLocaleString("en-US", { maximumFractionDigits: 1 });
 const sumBy = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((s, x) => s + f(x), 0);
 
-const HEALTH: Record<ProjectHealth, { label: string; color: string }> = {
-  green:  { label: "On Track", color: C.green },
-  yellow: { label: "At Risk",  color: "#D97706" },
-  red:    { label: "Critical", color: C.red },
-  unset:  { label: "Not set",  color: C.mid },
-};
-
-type View = "delivery" | "budget" | "engagement";
-const VIEWS: Array<{ id: View; label: string }> = [
-  { id: "delivery",   label: "Delivery" },
-  { id: "budget",     label: "Budget & hours" },
-  { id: "engagement", label: "Health & engagement" },
-];
 
 interface Col {
   key:    string;
@@ -166,17 +145,14 @@ interface Col {
   cell:   (s: ProjectStats) => ReactNode;
 }
 
-export function ProjectMetrics({ projects, phases = [], cases = [] }: {
+export function ProjectMetrics({ projects, phases = [] }: {
   projects: Project[];
   phases?:  ProjectPhase[];
-  cases?:   TaskCase[];
 }) {
   const [period, setPeriod]   = useState<PeriodKey>("last6");
   const [data, setData]       = useState<MetricsData>(EMPTY);
   const [loading, setLoading] = useState(false);
   const [error, setError]     = useState<string | null>(null);
-  const [meetings, setMeetings] = useState<MeetingRow[] | null>(null);
-  const [view, setView]       = useState<View>("delivery");
   const [sortKey, setSortKey] = useState("project");
   const [sortAsc, setSortAsc] = useState(true);
   const [phaseProject, setPhaseProject] = useState<number | null>(null);
@@ -224,18 +200,6 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
     return () => { cancelled = true; };
   }, [idsKey, from, to]);
 
-  // Every processed meeting, once — filtered to project and period client-side.
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/meetings/processing")
-      .then(r => r.json())
-      .then((d: { processing?: Record<string, MeetingRow> }) => {
-        if (!cancelled) setMeetings(Object.values(d.processing ?? {}));
-      })
-      .catch(() => { if (!cancelled) setMeetings(null); });
-    return () => { cancelled = true; };
-  }, []);
-
   // ── Per-project figures ────────────────────────────────────────────────────
   const stats: ProjectStats[] = useMemo(() => projects.map(project => {
     const h = data.rows.filter(r => r.projectId === project.id);
@@ -258,7 +222,6 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
     const cycled = tasks.filter(t => !isMilestone(t) && isAchieved(t) && inPeriod(finishedAt(t)) && msOf(t.date_created) !== null);
     const cycleDays = sumBy(cycled, t => Math.max(0, (finishedAt(t)! - msOf(t.date_created)!) / DAY_MS));
 
-    const estimated = tasks.filter(t => isAchieved(t) && (t.time_estimate ?? 0) > 0);
 
     // Runway: what's left of the budget at this period's burn. Burn is billable
     // hours where the project logs them (time & materials), all hours otherwise
@@ -281,16 +244,11 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
       clientPending: (project.clientPending ?? []).filter(t => !isAchieved(t) && !isCancelled(t)).length,
       openTasks:     open.length,
       cycleDays, cycleCount: cycled.length,
-      estMs:   sumBy(estimated, t => t.time_estimate ?? 0),
-      spentMs: sumBy(estimated, t => t.time_spent ?? 0),
-      openCases: cases.filter(c => isOpenCase(c) && caseMatchesProject(c, project)).length,
-      meetings:  (meetings ?? []).filter(m =>
-        m.project_ns_id === String(project.id) && inPeriod(m.meeting_date ? Date.parse(m.meeting_date) : null)).length,
       runwayMonths, runoutMs,
       hasTasks: tasks.length > 0,
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [projects, data, cases, meetings, fromMs, todayMs, monthSet]);
+  }), [projects, data, fromMs, todayMs, monthSet]);
 
   // ── Portfolio totals ───────────────────────────────────────────────────────
   const tot = {
@@ -310,8 +268,6 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
     openTasks:  sumBy(stats, s => s.openTasks),
     cycleDays:  sumBy(stats, s => s.cycleDays),
     cycleCount: sumBy(stats, s => s.cycleCount),
-    estMs:      sumBy(stats, s => s.estMs),
-    spentMs:    sumBy(stats, s => s.spentMs),
   };
   const runsOutEarly = stats.filter(s => s.runoutMs !== null && s.project.goliveDate
     && s.runoutMs < Date.parse(s.project.goliveDate)).length;
@@ -495,97 +451,41 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
     ) : "—",
   };
 
-  const COLS: Record<View, Col[]> = {
-    delivery: [
-      C_PROJECT, C_PM,
-      { key: "work", label: "Work done", right: true, sort: s => s.project.pct,
-        cell: s => (s.hasTasks ? `${Math.round(s.project.pct * 100)}%` : "—") },
-      { key: "deliv", label: "Deliverables", right: true, title: "Achieved / all deliverables (tasks), project to date",
-        sort: s => ratio(s.deliv.done, s.deliv.total), cell: s => ratioText(s.deliv.done, s.deliv.total) },
-      { key: "delivDue", label: "Deliv. due", right: true, title: "Achieved / deliverables due in the period",
-        sort: s => ratio(s.deliv.dueDone, s.deliv.due), cell: s => ratioText(s.deliv.dueDone, s.deliv.due) },
-      { key: "ms", label: "Milestones", right: true, title: "Achieved / all milestones, project to date",
-        sort: s => ratio(s.ms.done, s.ms.total), cell: s => ratioText(s.ms.done, s.ms.total) },
-      { key: "msDue", label: "MS due", right: true, title: "Achieved / milestones due in the period",
-        sort: s => ratio(s.ms.dueDone, s.ms.due), cell: s => ratioText(s.ms.dueDone, s.ms.due) },
-      { key: "onTime", label: "On-time", right: true, title: "Tasks finished in the period by their due date",
-        sort: s => ratio(s.onTime, s.finishedWithDue), cell: s => fmtPct(pct(s.onTime, s.finishedWithDue)) },
-      { key: "cycle", label: "Cycle time", right: true, title: "Average days from creation to done, deliverables finished in the period",
-        sort: s => (s.cycleCount ? s.cycleDays / s.cycleCount : -1),
-        cell: s => (s.cycleCount ? `${Math.round(s.cycleDays / s.cycleCount)}d` : "—") },
-      { key: "overdue", label: "Overdue", right: true, sort: s => s.overdue,
-        cell: s => <span style={{ color: s.overdue ? C.red : C.textMid, fontWeight: s.overdue ? 600 : 400 }}>{s.overdue}</span> },
-      { key: "blocked", label: "Blocked", right: true, title: "Open tasks on hold / blocked", sort: s => s.blocked,
-        cell: s => <span style={{ color: s.blocked ? C.orange : C.textMid }}>{s.blocked}</span> },
-      { key: "client", label: "Waiting on client", right: true, title: "Open tasks awaiting the client", sort: s => s.clientPending,
-        cell: s => <span style={{ color: s.clientPending ? C.orange : C.textMid }}>{s.clientPending}</span> },
-    ],
-    budget: [
-      C_PROJECT, C_PM,
-      { key: "budget", label: "Budget used", right: true,
-        sort: s => (s.project.budget_hours > 0 ? s.project.burnRate : -1),
-        cell: s => (s.project.budget_hours > 0
-          ? <span title={`${fmtH(s.project.actual)} of ${fmtH(s.project.budget_hours)} h`}>{Math.round(s.project.burnRate * 100)}%</span>
-          : "—") },
-      { key: "spi", label: "Schedule index", right: true, title: "Work done ÷ budget used. Below 1 = burning hours faster than delivering.",
-        sort: s => (s.project.budget_hours > 0 ? s.project.spi : 99),
-        cell: s => (s.project.budget_hours > 0 && s.hasTasks
-          ? <span style={{ color: spiColor(s.project.spi), fontWeight: 600 }}>{s.project.spi.toFixed(2)}</span> : "—") },
-      { key: "rem", label: "Remaining", right: true, sort: s => (s.project.budget_hours > 0 ? s.project.rem : -1),
-        cell: s => (s.project.budget_hours > 0 ? `${fmtH(s.project.rem)} h` : "—") },
-      { key: "runway", label: "Runway", right: true,
-        title: "When the remaining budget runs out at this period's burn. Red = before go-live.",
-        sort: s => s.runwayMonths ?? 9999,
-        cell: s => {
-          if (s.project.budget_hours <= 0) return "—";
-          if (s.project.rem <= 0) return <span style={{ color: C.red, fontWeight: 600 }}>Exhausted</span>;
-          if (s.runoutMs === null) return <span style={{ color: C.textSub }}>no burn</span>;
-          const early = !!s.project.goliveDate && s.runoutMs < Date.parse(s.project.goliveDate);
-          return <span style={{ color: early ? C.red : C.textMid, fontWeight: early ? 600 : 400 }}
-            title={`${s.runwayMonths!.toFixed(1)} months at the current burn`}>{fmtDate(s.runoutMs)}</span>;
-        } },
-      C_GOLIVE,
-      { key: "hours", label: "Hours", right: true, sort: s => s.hours, cell: s => fmtH(s.hours) },
-      { key: "billPct", label: "Billable %", right: true, sort: s => ratio(s.billable, s.hours),
-        cell: s => fmtPct(pct(s.billable, s.hours)) },
-      { key: "planned", label: "Planned", right: true, title: "Resource-allocation hours in the period (up to today)",
-        sort: s => s.planned, cell: s => (s.planned ? fmtH(s.planned) : "—") },
-      { key: "vsPlan", label: "Actual vs plan", right: true, sort: s => ratio(s.hours, s.planned),
-        cell: s => fmtPct(pct(s.hours, s.planned)) },
-      { key: "est", label: "Logged vs est.", right: true,
-        title: "Time logged in ClickUp ÷ estimate, on finished tasks with an estimate. Over 100% = took longer than estimated.",
-        sort: s => ratio(s.spentMs, s.estMs), cell: s => fmtPct(pct(s.spentMs, s.estMs)) },
-      { key: "pending", label: "Pending approval", right: true, sort: s => s.pending,
-        cell: s => (s.pending ? <span style={{ color: C.orange }}>{fmtH(s.pending)} h</span> : "—") },
-    ],
-    engagement: [
-      C_PROJECT, C_PM,
-      { key: "health", label: "Health", sort: s => ["red", "yellow", "green", "unset"].indexOf(s.project.health ?? "unset"),
-        cell: s => {
-          const h = HEALTH[s.project.health ?? "unset"];
-          return <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <span style={{ width: 8, height: 8, borderRadius: 4, background: h.color }} />{h.label}
-          </span>;
-        } },
-      C_GOLIVE,
-      { key: "cases", label: "Open cases", right: true, sort: s => s.openCases,
-        cell: s => (s.openCases ? <span style={{ color: C.orange, fontWeight: 600 }}>{s.openCases}</span> : "0") },
-      { key: "meetings", label: "Meetings", right: true, title: "Meetings processed against this project in the period (Fireflies)",
-        sort: s => s.meetings, cell: s => (meetings ? String(s.meetings) : "—") },
-      { key: "lastMeeting", label: "Days since meeting", right: true, title: "Days since the last processed meeting",
-        sort: s => lastMeetingDays(s.project.id) ?? 99999,
-        cell: s => { const d = lastMeetingDays(s.project.id); return d === null ? "—" : `${d}d`; } },
-    ],
-  };
-
-  function lastMeetingDays(projectId: number): number | null {
-    const last = Math.max(...(meetings ?? [])
-      .filter(m => m.project_ns_id === String(projectId) && m.meeting_date)
-      .map(m => Date.parse(m.meeting_date!)).filter(Number.isFinite), -Infinity);
-    return Number.isFinite(last) ? Math.max(0, Math.floor((todayMs - dayOf(last)) / DAY_MS)) : null;
-  }
-
-  const cols = COLS[view];
+  const cols: Col[] = [
+    C_PROJECT, C_PM,
+    { key: "budget", label: "Budget used", right: true,
+      sort: s => (s.project.budget_hours > 0 ? s.project.burnRate : -1),
+      cell: s => (s.project.budget_hours > 0
+        ? <span title={`${fmtH(s.project.actual)} of ${fmtH(s.project.budget_hours)} h`}>{Math.round(s.project.burnRate * 100)}%</span>
+        : "—") },
+    { key: "spi", label: "Schedule index", right: true, title: "Work done ÷ budget used. Below 1 = burning hours faster than delivering.",
+      sort: s => (s.project.budget_hours > 0 ? s.project.spi : 99),
+      cell: s => (s.project.budget_hours > 0 && s.hasTasks
+        ? <span style={{ color: spiColor(s.project.spi), fontWeight: 600 }}>{s.project.spi.toFixed(2)}</span> : "—") },
+    { key: "rem", label: "Remaining", right: true, sort: s => (s.project.budget_hours > 0 ? s.project.rem : -1),
+      cell: s => (s.project.budget_hours > 0 ? `${fmtH(s.project.rem)} h` : "—") },
+    { key: "runway", label: "Runway", right: true,
+      title: "When the remaining budget runs out at this period's burn. Red = before go-live.",
+      sort: s => s.runwayMonths ?? 9999,
+      cell: s => {
+        if (s.project.budget_hours <= 0) return "—";
+        if (s.project.rem <= 0) return <span style={{ color: C.red, fontWeight: 600 }}>Exhausted</span>;
+        if (s.runoutMs === null) return <span style={{ color: C.textSub }}>no burn</span>;
+        const early = !!s.project.goliveDate && s.runoutMs < Date.parse(s.project.goliveDate);
+        return <span style={{ color: early ? C.red : C.textMid, fontWeight: early ? 600 : 400 }}
+          title={`${s.runwayMonths!.toFixed(1)} months at the current burn`}>{fmtDate(s.runoutMs)}</span>;
+      } },
+    C_GOLIVE,
+    { key: "hours", label: "Hours", right: true, sort: s => s.hours, cell: s => fmtH(s.hours) },
+    { key: "billPct", label: "Billable %", right: true, sort: s => ratio(s.billable, s.hours),
+      cell: s => fmtPct(pct(s.billable, s.hours)) },
+    { key: "planned", label: "Planned", right: true, title: "Resource-allocation hours in the period (up to today)",
+      sort: s => s.planned, cell: s => (s.planned ? fmtH(s.planned) : "—") },
+    { key: "vsPlan", label: "Actual vs plan", right: true, sort: s => ratio(s.hours, s.planned),
+      cell: s => fmtPct(pct(s.hours, s.planned)) },
+    { key: "pending", label: "Pending approval", right: true, sort: s => s.pending,
+      cell: s => (s.pending ? <span style={{ color: C.orange }}>{fmtH(s.pending)} h</span> : "—") },
+  ];
   const sortCol = cols.find(c => c.key === sortKey) ?? cols[0];
   const rows = [...stats].sort((a, b) => {
     const va = sortCol.sort(a), vb = sortCol.sort(b);
@@ -594,16 +494,8 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
   });
   const clickSort = (k: string) => {
     if (k === sortKey) setSortAsc(a => !a);
-    else { setSortKey(k); setSortAsc(k === "project" || k === "pm" || k === "spi" || k === "golive" || k === "runway" || k === "health"); }
+    else { setSortKey(k); setSortAsc(k === "project" || k === "pm" || k === "spi" || k === "golive" || k === "runway"); }
   };
-
-  const viewBtn = (v: View, label: string) => (
-    <button key={v} onClick={() => setView(v)} style={{
-      fontSize: 12, fontWeight: 600, padding: "4px 10px", borderRadius: 6, cursor: "pointer", fontFamily: C.font,
-      border: `1px solid ${view === v ? C.blue : C.border}`, background: view === v ? C.blueBg : "#fff",
-      color: view === v ? C.blue : C.textMid,
-    }}>{label}</button>
-  );
 
   return (
     <div style={{ padding: "16px 22px 22px" }}>
@@ -645,8 +537,6 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
           sub={`${tot.onTime} of ${tot.finishedWithDue} tasks finished by their due date`} />
         <Kpi label="Avg cycle time" value={tot.cycleCount ? `${Math.round(tot.cycleDays / tot.cycleCount)} days` : "—"}
           sub={`creation → done, ${tot.cycleCount} deliverables`} />
-        <Kpi label="Logged vs estimate" value={fmtPct(pct(tot.spentMs, tot.estMs))}
-          sub="ClickUp time on finished tasks with an estimate" />
       </KpiRow>
 
       <KpiRow title="Risk (today)">
@@ -731,7 +621,6 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
       {/* Per-project table */}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
         <div style={{ fontWeight: 700, fontSize: 14, color: C.text, marginRight: 8 }}>By project</div>
-        {VIEWS.map(v => viewBtn(v.id, v.label))}
       </div>
       <div style={{ overflowX: "auto", border: `1px solid ${C.border}`, borderRadius: 10 }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: C.font }}>
@@ -757,7 +646,7 @@ export function ProjectMetrics({ projects, phases = [], cases = [] }: {
         </table>
       </div>
       <div style={{ fontSize: 11, color: C.textSub, marginTop: 8, marginBottom: 22 }}>
-        Deliverables = ClickUp tasks that are not milestones (subtasks included); Milestones = ClickUp milestones. Achieved = done/complete/completed/closed; cancelled items are left out. &quot;Due&quot; columns count items due in the period&apos;s months. Runway uses this period&apos;s burn (billable hours, or all hours where none are billable). Meetings are those filed against the project with Process meeting.
+        Runway uses this period&apos;s burn (billable hours, or all hours where none are billable).
       </div>
 
       {/* Consultants */}
