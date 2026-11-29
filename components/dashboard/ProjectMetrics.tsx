@@ -360,15 +360,17 @@ export function ProjectMetrics({ projects, phases = [] }: {
 
   // ── Phases ─────────────────────────────────────────────────────────────────
   const projectIds = new Set(projects.map(p => p.id));
+  // Parent tasks only: each NetSuite phase is a parent task with child tasks under it.
+  const topPhases = phases.filter(ph => ph.parentId == null);
   const phaseProjects = projects
-    .filter(p => phases.some(ph => ph.projectId === p.id))
+    .filter(p => topPhases.some(ph => ph.projectId === p.id))
     .sort((a, b) => a.label.localeCompare(b.label));
   const phaseSel = phaseProjects.find(p => p.id === phaseProject)?.id ?? phaseProjects[0]?.id ?? null;
-  const phaseRows = phases
+  const phaseRows = topPhases
     .filter(ph => ph.projectId === phaseSel && projectIds.has(ph.projectId))
-    .sort((a, b) => (a.phaseStart ?? "").localeCompare(b.phaseStart ?? "") || a.phaseName.localeCompare(b.phaseName));
+    .sort((a, b) => (a.phaseStart ?? "").localeCompare(b.phaseStart ?? "") || a.phaseId - b.phaseId);
   const phaseChart = phaseRows.map(ph => ({
-    name: ph.phaseName.length > 22 ? `${ph.phaseName.slice(0, 21)}…` : ph.phaseName,
+    name: ph.phaseTitle || ph.phaseName,
     budgeted: Math.round(ph.budgetedHours * 10) / 10,
     actual:   Math.round(ph.actualHours * 10) / 10,
   }));
@@ -655,7 +657,7 @@ export function ProjectMetrics({ projects, phases = [] }: {
         <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: C.font }}>
           <thead style={{ background: C.alt }}>
             <tr>
-              {["Consultant", "Hours", "Billable %", "Utilized %", "Productive %", "Planned", "Actual vs plan", "Projects"].map((h, i) => (
+              {["Consultant", "Hours", "Billable %", "Planned", "Actual vs plan"].map((h, i) => (
                 <th key={h} style={{ ...th, cursor: "default", textAlign: i ? "right" : "left" }}>{h}</th>
               ))}
             </tr>
@@ -666,15 +668,12 @@ export function ProjectMetrics({ projects, phases = [] }: {
                 <td style={{ ...td, color: C.text, fontWeight: 600 }}>{c.name}</td>
                 <td style={num}>{fmtH(c.total)}</td>
                 <td style={num}>{fmtPct(pct(c.billable, c.total))}</td>
-                <td style={num}>{fmtPct(pct(c.utilized, c.total))}</td>
-                <td style={num}>{fmtPct(pct(c.productive, c.total))}</td>
                 <td style={num}>{c.planned ? fmtH(c.planned) : "—"}</td>
                 <td style={num}>{fmtPct(pct(c.total, c.planned))}</td>
-                <td style={num}>{c.projects.size}</td>
               </tr>
             ))}
             {consultants.length === 0 && (
-              <tr><td colSpan={8} style={{ ...td, textAlign: "center", padding: 24, color: C.textSub }}>
+              <tr><td colSpan={5} style={{ ...td, textAlign: "center", padding: 24, color: C.textSub }}>
                 {loading ? "Loading…" : "No time logged in the period."}
               </td></tr>
             )}
@@ -701,7 +700,7 @@ export function ProjectMetrics({ projects, phases = [] }: {
               <BarChart data={phaseChart} layout="vertical" margin={{ top: 4, right: 16, bottom: 0, left: 8 }} barGap={2}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" horizontal={false} />
                 <XAxis type="number" tick={axisTick} axisLine={false} tickLine={false} />
-                <YAxis type="category" dataKey="name" width={150} tick={axisTick} axisLine={false} tickLine={false} />
+                <YAxis type="category" dataKey="name" width={220} tick={axisTick} tickFormatter={(v: string) => (v.length > 32 ? `${v.slice(0, 31)}…` : v)} axisLine={false} tickLine={false} />
                 <Tooltip contentStyle={tooltipStyle} formatter={(v, name) => [`${v} h`, name]} />
                 <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} />
                 <Bar dataKey="budgeted" name="Budgeted" fill={C.mid}  radius={[0, 3, 3, 0]} />
@@ -723,7 +722,7 @@ export function ProjectMetrics({ projects, phases = [] }: {
                   const used = pct(ph.actualHours, ph.budgetedHours);
                   return (
                     <tr key={ph.phaseId}>
-                      <td style={{ ...td, color: C.text }}>{ph.phaseName}</td>
+                      <td style={{ ...td, color: C.text }}>{ph.phaseTitle || ph.phaseName}</td>
                       <td style={num}>{fmtH(ph.budgetedHours)}</td>
                       <td style={num}>{fmtH(ph.actualHours)}</td>
                       <td style={num}>{fmtH(ph.remainingHours)}</td>

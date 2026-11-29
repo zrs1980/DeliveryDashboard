@@ -143,6 +143,10 @@ export interface ProjectPhase {
   remainingHours: number;
   pctComplete: number;
   phaseStatus: string;
+  /** The task's full NetSuite title; phaseName is the canonical short form ("Phase 1"). */
+  phaseTitle?: string;
+  /** Parent project task; null on a top-level (parent) task. Optional: not every source sets it. */
+  parentId?: number | null;
   timelineRAG: "green" | "yellow" | "red" | "grey";
   budgetRAG: "green" | "yellow" | "red" | "grey";
 }

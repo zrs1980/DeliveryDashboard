@@ -21,6 +21,7 @@ export async function GET() {
           projectNumber: r.project_number,
           client:        r.client,
           phaseName:     canonicalPhase(r.phase_name) ?? r.phase_name,
+          phaseTitle:    (r.phase_name ?? "").trim(),
           phaseStart:    null,  // not available via SuiteQL
           phaseEnd:      null,  // not available via SuiteQL
           budgetedHours,
@@ -28,6 +29,7 @@ export async function GET() {
           remainingHours: budgetedHours - actualHours,
           pctComplete:   0,     // not available via SuiteQL
           phaseStatus:   r.phase_status,
+          parentId:      r.parent_id ? parseInt(r.parent_id) : null,
           timelineRAG:   "grey", // requires REST Record API
           budgetRAG:     phaseBudgetRAG({ budgetedHours, actualHours }),
         };

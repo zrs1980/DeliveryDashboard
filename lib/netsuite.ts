@@ -589,6 +589,7 @@ export async function fetchAllPhases() {
     budgeted_hours: string;
     actual_hours: string;
     phase_status: string;
+    parent_id: string | null;
   }>(`
     SELECT
       pt.id                          AS phase_id,
@@ -598,7 +599,8 @@ export async function fetchAllPhases() {
       pt.title                       AS phase_name,
       pt.custeventceba_budget_hours  AS budgeted_hours,
       pt.actualwork                  AS actual_hours,
-      pt.status                      AS phase_status
+      pt.status                      AS phase_status,
+      pt.parent                      AS parent_id
     FROM projecttask pt
     JOIN job j ON j.id = pt.project
     WHERE j.entitystatus = 2
