@@ -57,6 +57,8 @@ function monthLabel(key: string): string {
   return new Date(y, m - 1, 1).toLocaleString("en-US", { month: "short", year: "2-digit" });
 }
 const fmtDate = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+/** A date-only "YYYY-MM-DD" as LOCAL midnight. Date.parse reads it as UTC, which is the previous day west of UTC. */
+const localDay = (iso: string) => { const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d).getTime(); };
 
 /** Whole months, oldest first, ending with the current month. */
 function periodMonths(p: PeriodKey): string[] {
@@ -124,6 +126,12 @@ interface ProjectStats {
   /** Sum of days from creation to finish over `cycleCount` deliverables finished in the period. */
   cycleDays:       number;
   cycleCount:      number;
+  /** Budget hours − billable hours logged to date. */
+  remaining:       number;
+  /** Billable hours logged to date ÷ budget hours; 0 without a budget. */
+  used:            number;
+  /** Work done ÷ used, capped at 2; 1 while almost nothing is used. */
+  spi:             number;
   /** Months of budget left at the period's burn; null = no budget or no burn. */
   runwayMonths:    number | null;
   runoutMs:        number | null;
@@ -223,6 +231,14 @@ export function ProjectMetrics({ projects, phases = [] }: {
     const cycleDays = sumBy(cycled, t => Math.max(0, (finishedAt(t)! - msOf(t.date_created)!) / DAY_MS));
 
 
+    // Remaining = budget − billable hours logged to date (not NetSuite's hand-kept
+    // remaining-hours field).
+    const remaining = project.budget_hours - (project.billableHours ?? 0);
+    // Budget used on the same basis, and the schedule index built on it (same
+    // rule as /api/projects, only over billable hours).
+    const used = project.budget_hours > 0 ? (project.billableHours ?? 0) / project.budget_hours : 0;
+    const spi  = used > 0.01 ? Math.min(project.pct / used, 2) : 1;
+
     // Runway: what's left of the budget at this period's burn. Burn is billable
     // hours where the project logs them (time & materials), all hours otherwise
     // (fixed fee logs non-billable by design).
@@ -230,7 +246,7 @@ export function ProjectMetrics({ projects, phases = [] }: {
     let runwayMonths: number | null = null;
     let runoutMs: number | null = null;
     if (project.budget_hours > 0 && burnPerMonth > 0) {
-      runwayMonths = Math.max(project.rem, 0) / burnPerMonth;
+      runwayMonths = Math.max(remaining, 0) / burnPerMonth;
       runoutMs = todayMs + runwayMonths * MONTH_MS;
     }
 
@@ -244,7 +260,7 @@ export function ProjectMetrics({ projects, phases = [] }: {
       clientPending: (project.clientPending ?? []).filter(t => !isAchieved(t) && !isCancelled(t)).length,
       openTasks:     open.length,
       cycleDays, cycleCount: cycled.length,
-      runwayMonths, runoutMs,
+      remaining, used, spi, runwayMonths, runoutMs,
       hasTasks: tasks.length > 0,
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -270,7 +286,7 @@ export function ProjectMetrics({ projects, phases = [] }: {
     cycleCount: sumBy(stats, s => s.cycleCount),
   };
   const runsOutEarly = stats.filter(s => s.runoutMs !== null && s.project.goliveDate
-    && s.runoutMs < Date.parse(s.project.goliveDate)).length;
+    && s.runoutMs < localDay(s.project.goliveDate)).length;
 
   // ── Chart data ─────────────────────────────────────────────────────────────
   const hoursChart = months.map(m => {
@@ -302,14 +318,12 @@ export function ProjectMetrics({ projects, phases = [] }: {
     }).length,
   }));
   const delivChart = dueChart(allLive.filter(t => !isMilestone(t)));
-  const msChart    = dueChart(allLive.filter(isMilestone));
 
   // ── Progress vs budget, month by month (one project) ───────────────────────
   // Rebuilt backwards from today's figures, as at each month end (today for the
   // current month), so the last point always equals Work done / Budget used.
-  //  - Budget used: today's consumed hours minus what was consumed after that
-  //    month (billable hours, or all hours where none are billable — the runway
-  //    rule), over the same budget the Budget used column divides by.
+  //  - Budget used: billable hours to date minus those logged after that month,
+  //    over budget hours — as the Budget used column.
   //  - Progress: tasks finished by then ÷ tasks created by then, finished as
   //    Progress % counts it (cancelled included).
   const trendProjects = projects
@@ -318,11 +332,10 @@ export function ProjectMetrics({ projects, phases = [] }: {
   const trendP = trendProjects.find(p => p.id === trendProject) ?? trendProjects[0] ?? null;
   const trendChart = (() => {
     if (!trendP) return [];
-    const st = stats.find(s => s.project.id === trendP.id);
     const rows = data.rows.filter(r => r.projectId === trendP.id);
-    const useBillable = (st?.billable ?? 0) > 0;
-    const consumedIn = (m: string) => sumBy(rows.filter(r => r.month === m), r => (useBillable ? r.billable : r.total));
-    const budget = trendP.actual + trendP.rem;
+    const consumedIn = (m: string) => sumBy(rows.filter(r => r.month === m), r => r.billable);
+    const budget = trendP.budget_hours;
+    const billableToDate = trendP.billableHours ?? 0;
     const tasks = trendP.tasks ?? [];
     return months.map((m, i) => {
       const [y, mo] = m.split("-").map(Number);
@@ -331,7 +344,7 @@ export function ProjectMetrics({ projects, phases = [] }: {
       const created  = tasks.filter(t => (msOf(t.date_created) ?? 0) <= end);
       const finished = created.filter(t => isFinishedForProgress(t) && (finishedAt(t) ?? todayMs) <= end);
       const progress = created.length ? Math.round((finished.length / created.length) * 100) : 0;
-      const used = budget > 0 ? Math.max(0, Math.round(((trendP.actual - after) / budget) * 100)) : 0;
+      const used = budget > 0 ? Math.max(0, Math.round(((billableToDate - after) / budget) * 100)) : 0;
       return { month: monthLabel(m), progress, used, gap: progress - used };
     });
   })();
@@ -447,7 +460,7 @@ export function ProjectMetrics({ projects, phases = [] }: {
     sort: s => s.project.daysLeft ?? 99999,
     cell: s => s.project.goliveDate ? (
       <span style={{ color: s.project.isOverdue ? C.red : C.textMid, fontWeight: s.project.isOverdue ? 600 : 400 }}>
-        {fmtDate(Date.parse(s.project.goliveDate))}
+        {fmtDate(localDay(s.project.goliveDate))}
         <span style={{ color: C.textSub }}> · {s.project.daysLeft! >= 0 ? `${s.project.daysLeft}d` : `${-s.project.daysLeft!}d late`}</span>
       </span>
     ) : "—",
@@ -455,25 +468,25 @@ export function ProjectMetrics({ projects, phases = [] }: {
 
   const cols: Col[] = [
     C_PROJECT, C_PM,
-    { key: "budget", label: "Budget used", right: true,
-      sort: s => (s.project.budget_hours > 0 ? s.project.burnRate : -1),
+    { key: "budget", label: "Budget used", right: true, title: "Billable hours logged to date ÷ budget hours",
+      sort: s => (s.project.budget_hours > 0 ? s.used : -1),
       cell: s => (s.project.budget_hours > 0
-        ? <span title={`${fmtH(s.project.actual)} of ${fmtH(s.project.budget_hours)} h`}>{Math.round(s.project.burnRate * 100)}%</span>
+        ? <span title={`${fmtH(s.project.billableHours ?? 0)} of ${fmtH(s.project.budget_hours)} h billable`}>{Math.round(s.used * 100)}%</span>
         : "—") },
     { key: "spi", label: "Schedule index", right: true, title: "Work done ÷ budget used. Below 1 = burning hours faster than delivering.",
-      sort: s => (s.project.budget_hours > 0 ? s.project.spi : 99),
+      sort: s => (s.project.budget_hours > 0 ? s.spi : 99),
       cell: s => (s.project.budget_hours > 0 && s.hasTasks
-        ? <span style={{ color: spiColor(s.project.spi), fontWeight: 600 }}>{s.project.spi.toFixed(2)}</span> : "—") },
-    { key: "rem", label: "Remaining", right: true, sort: s => (s.project.budget_hours > 0 ? s.project.rem : -1),
-      cell: s => (s.project.budget_hours > 0 ? `${fmtH(s.project.rem)} h` : "—") },
+        ? <span style={{ color: spiColor(s.spi), fontWeight: 600 }}>{s.spi.toFixed(2)}</span> : "—") },
+    { key: "rem", label: "Remaining", right: true, title: "Budget hours − billable hours logged to date", sort: s => (s.project.budget_hours > 0 ? s.remaining : -1),
+      cell: s => (s.project.budget_hours > 0 ? `${fmtH(s.remaining)} h` : "—") },
     { key: "runway", label: "Runway", right: true,
       title: "When the remaining budget runs out at this period's burn. Red = before go-live.",
       sort: s => s.runwayMonths ?? 9999,
       cell: s => {
         if (s.project.budget_hours <= 0) return "—";
-        if (s.project.rem <= 0) return <span style={{ color: C.red, fontWeight: 600 }}>Exhausted</span>;
+        if (s.remaining <= 0) return <span style={{ color: C.red, fontWeight: 600 }}>Exhausted</span>;
         if (s.runoutMs === null) return <span style={{ color: C.textSub }}>no burn</span>;
-        const early = !!s.project.goliveDate && s.runoutMs < Date.parse(s.project.goliveDate);
+        const early = !!s.project.goliveDate && s.runoutMs < localDay(s.project.goliveDate);
         return <span style={{ color: early ? C.red : C.textMid, fontWeight: early ? 600 : 400 }}
           title={`${s.runwayMonths!.toFixed(1)} months at the current burn`}>{fmtDate(s.runoutMs)}</span>;
       } },
@@ -579,9 +592,6 @@ export function ProjectMetrics({ projects, phases = [] }: {
         </ChartCard>
         <ChartCard title="Deliverables due vs achieved" sub="ClickUp tasks (not milestones) · due by due month, achieved by the month finished">
           {dueBars(delivChart, C.teal)}
-        </ChartCard>
-        <ChartCard title="Milestones due vs achieved" sub="ClickUp milestones · due by due month, achieved by the month finished">
-          {dueBars(msChart, C.purple)}
         </ChartCard>
       </div>
 
