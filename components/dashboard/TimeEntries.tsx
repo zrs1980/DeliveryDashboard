@@ -634,6 +634,7 @@ export function TimeEntries({ projects: activeProjects }: { projects: Project[] 
                 const p = projectById.get(e.projectId);
                 // Billable time on an MSA or Standard/Premium/Platinum Support project — shouldn't happen.
                 const wronglyBillable = e.isBillable && p?.noBillable === true;
+                const tc = (normal: string) => (wronglyBillable ? C.red : normal);
                 return (
                   <tr key={e.id} title={wronglyBillable ? "Billable entry on an MSA / support project — should not be billable" : undefined}
                     style={{
@@ -654,25 +655,27 @@ export function TimeEntries({ projects: activeProjects }: { projects: Project[] 
                         />
                       )}
                     </td>
-                    <td style={{ ...td, whiteSpace: "nowrap", color: C.textMid }}>{fmtDate(e.date)}</td>
-                    <td style={td}>
+                    <td style={{ ...td, whiteSpace: "nowrap", color: tc(C.textMid) }}>{fmtDate(e.date)}</td>
+                    <td style={{ ...td, color: tc(C.text) }}>
                       {p?.label ?? `Project #${e.projectId}`}
                       {wronglyBillable && <span style={{ marginLeft: 6, color: C.red, fontWeight: 700, whiteSpace: "nowrap" }}>⚠ Billable</span>}
                     </td>
-                    <td style={{ ...td, color: e.taskName ? C.text : C.textSub }}>{e.taskName ?? "—"}</td>
-                    <td style={{ ...td, whiteSpace: "nowrap" }}>{e.employeeName}</td>
-                    <td style={{ ...td, whiteSpace: "pre-wrap", wordBreak: "break-word", color: e.memo ? C.text : C.textSub }}>{e.memo || "—"}</td>
+                    <td style={{ ...td, color: tc(e.taskName ? C.text : C.textSub) }}>{e.taskName ?? "—"}</td>
+                    <td style={{ ...td, whiteSpace: "nowrap", color: tc(C.text) }}>{e.employeeName}</td>
+                    <td style={{ ...td, whiteSpace: "pre-wrap", wordBreak: "break-word", color: tc(e.memo ? C.text : C.textSub) }}>{e.memo || "—"}</td>
                     <td style={{
-                      ...td, textAlign: "right", fontFamily: C.mono, whiteSpace: "nowrap",
+                      ...td, textAlign: "right", fontFamily: C.mono, whiteSpace: "nowrap", color: tc(C.text),
                     }}>
                       {fmtHours(e.hours)}
                     </td>
                     {showClass && <>
-                      <td style={{ ...td, textAlign: "center" }}><Check on={e.isBillable} /></td>
+                      <td style={{ ...td, textAlign: "center" }}>
+                        {wronglyBillable ? <span style={{ color: C.red, fontWeight: 700 }}>✓</span> : <Check on={e.isBillable} />}
+                      </td>
                       <td style={{ ...td, textAlign: "center" }}><Check on={e.isUtilized} /></td>
                       <td style={{ ...td, textAlign: "center" }}><Check on={e.isProductive} /></td>
                     </>}
-                    <td style={{ ...td, whiteSpace: "nowrap", color: e.approvalStatus.toLowerCase() === "approved" ? C.textMid : C.text }}>
+                    <td style={{ ...td, whiteSpace: "nowrap", color: tc(e.approvalStatus.toLowerCase() === "approved" ? C.textMid : C.text) }}>
                       {e.approvalStatus || "—"}
                     </td>
                   </tr>
