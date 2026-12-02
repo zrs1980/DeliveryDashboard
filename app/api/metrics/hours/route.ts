@@ -180,6 +180,28 @@ export async function GET(req: NextRequest) {
       plannedError = errMsg(e);
     }
 
+    // ── Billable after the period ─────────────────────────────────────────────
+    // When `to` is before today, the billable hours logged since — the progress
+    // vs budget chart rebuilds "used as at" from all-time billable minus these.
+    // Non-fatal: without them that chart overstates usage, nothing else.
+    const billableAfter: Record<string, number> = {};
+    if (to < new Date().toISOString().slice(0, 10)) {
+      try {
+        const rows = await runSuiteQLAll<{ project_id: string; hours: string }>(`
+          SELECT tb.customer AS project_id, SUM(tb.hours) AS hours
+          FROM timebill tb
+          WHERE tb.customer IN (${ids})
+            AND tb.timetype = 'A'
+            AND tb.isbillable = 'T'
+            AND tb.trandate > TO_DATE('${nsDate(to)}', 'MM/DD/YYYY')
+          GROUP BY tb.customer
+        `);
+        for (const r of rows) billableAfter[r.project_id] = parseFloat(r.hours) || 0;
+      } catch (e) {
+        console.error("[/api/metrics/hours] billable after period:", e);
+      }
+    }
+
     // Anyone still unnamed: look them up as an entity (employee, vendor, generic
     // resource…). Non-fatal — the page falls back to "Employee #id".
     const unnamed = [...new Set([
@@ -200,7 +222,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ rows: [...byKey.values()], employees, pending, pendingError, planned, plannedError });
+    return NextResponse.json({ rows: [...byKey.values()], employees, pending, pendingError, planned, plannedError, billableAfter });
   } catch (err) {
     console.error("[/api/metrics/hours]", err);
     return NextResponse.json(

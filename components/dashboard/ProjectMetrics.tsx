@@ -20,7 +20,7 @@ import {
  *  - NetSuite phases the dashboard already loads.
  */
 
-type PeriodKey = "thisMonth" | "last3" | "last6" | "last12" | "ytd";
+type PeriodKey = "thisMonth" | "last3" | "last6" | "last12" | "ytd" | "custom";
 
 const PERIODS: Array<{ id: PeriodKey; label: string }> = [
   { id: "thisMonth", label: "This month" },
@@ -28,7 +28,12 @@ const PERIODS: Array<{ id: PeriodKey; label: string }> = [
   { id: "last6",     label: "Last 6 months" },
   { id: "last12",    label: "Last 12 months" },
   { id: "ytd",       label: "Year to date" },
+  { id: "custom",    label: "Custom range…" },
 ];
+
+/** Longest custom range accepted — the hours query and charts are per month. */
+const MAX_CUSTOM_DAYS = 3 * 366;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Achieved = finished for real. Cancelled is finished but not achieved. */
 const ACHIEVED  = new Set(["done", "complete", "completed", "closed"]);
@@ -61,11 +66,19 @@ const fmtDate = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month
 const localDay = (iso: string) => { const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d).getTime(); };
 
 /** Whole months, oldest first, ending with the current month. */
-function periodMonths(p: PeriodKey): string[] {
+function periodMonths(p: Exclude<PeriodKey, "custom">): string[] {
   const now = new Date();
   const count = p === "thisMonth" ? 1 : p === "last3" ? 3 : p === "last6" ? 6 : p === "last12" ? 12 : now.getMonth() + 1;
   const out: string[] = [];
   for (let i = count - 1; i >= 0; i--) out.push(monthKey(new Date(now.getFullYear(), now.getMonth() - i, 1)));
+  return out;
+}
+
+/** Every month touched by [fromMs, toMs], oldest first. */
+function monthsBetween(fromMs: number, toMs: number): string[] {
+  const out: string[] = [];
+  const d = new Date(fromMs); d.setDate(1);
+  while (d.getTime() <= toMs) { out.push(monthKey(d)); d.setMonth(d.getMonth() + 1); }
   return out;
 }
 
@@ -83,6 +96,8 @@ interface MetricsData {
   pendingError?: string | null;
   planned:      PlannedRow[] | null;
   plannedError?: string | null;
+  /** Billable hours per project logged after `to` (to today) — 0/absent when `to` is today. */
+  billableAfter?: Record<string, number>;
   error?:       string;
 }
 const EMPTY: MetricsData = { rows: [], employees: {}, pending: [], planned: [] };
@@ -166,17 +181,45 @@ export function ProjectMetrics({ projects, phases = [] }: {
   const [phaseProject, setPhaseProject] = useState<number | null>(null);
   const [trendProject, setTrendProject] = useState<number | null>(null);
 
-  const months  = useMemo(() => periodMonths(period), [period]);
-  const [fy, fm] = months[0].split("-").map(Number);
-  const fromMs  = new Date(fy, fm - 1, 1).getTime();
+  // Custom range: defaults to the start of the month 2 months back → today.
+  const [customFrom, setCustomFrom] = useState(() => { const d = new Date(); return isoDay(new Date(d.getFullYear(), d.getMonth() - 2, 1)); });
+  const [customTo, setCustomTo]     = useState(() => isoDay(new Date()));
+
   const todayMs = startOfToday();
+  // An unusable custom range falls back to the default period, and says why.
+  const customError = period !== "custom" ? null
+    : !ISO_DAY.test(customFrom) || !ISO_DAY.test(customTo) ? "Pick both dates"
+    : localDay(customTo) < localDay(customFrom) ? "End date is before the start date"
+    : localDay(customFrom) > todayMs ? "Start date is in the future"
+    : (localDay(customTo) - localDay(customFrom)) / DAY_MS > MAX_CUSTOM_DAYS ? "Range is longer than 3 years"
+    : null;
+  const isCustom = period === "custom" && !customError;
+
+  //  fromMs  — first day of the period.
+  //  dueToMs — last day a due date counts (presets: the end of the current
+  //            month, future days included; custom: the end date).
+  //  endMs   — last day of logged hours and finished work: today, or the custom
+  //            end date when that is earlier.
+  const months = useMemo(
+    () => isCustom ? monthsBetween(localDay(customFrom), localDay(customTo))
+                   : periodMonths(period === "custom" ? "last6" : period),
+    [isCustom, period, customFrom, customTo],
+  );
+  const [fy, fm] = months[0].split("-").map(Number);
+  const fromMs  = isCustom ? localDay(customFrom) : new Date(fy, fm - 1, 1).getTime();
+  const dueToMs = isCustom ? localDay(customTo) : todayMs;
+  const endMs   = isCustom ? Math.min(localDay(customTo), todayMs) : todayMs;
   const from    = isoDay(new Date(fromMs));
-  const to      = isoDay(new Date());
+  const to      = isoDay(new Date(endMs));
   const monthSet = useMemo(() => new Set(months), [months]);
-  const inPeriod = (ms: number | null) => ms !== null && ms >= fromMs && dayOf(ms) <= todayMs;
-  const dueInPeriod = (t: CUTask) => !!t.due_date && monthSet.has(monthKey(new Date(parseInt(t.due_date))));
+  const inPeriod = (ms: number | null) => ms !== null && ms >= fromMs && dayOf(ms) <= endMs;
+  const dueInPeriod = (t: CUTask) => {
+    if (!t.due_date) return false;
+    const due = parseInt(t.due_date);
+    return isCustom ? dayOf(due) >= fromMs && dayOf(due) <= dueToMs : monthSet.has(monthKey(new Date(due)));
+  };
   // Months of the period elapsed so far — the burn-rate denominator.
-  const elapsedMonths = Math.max((todayMs + DAY_MS - fromMs) / MONTH_MS, 0.25);
+  const elapsedMonths = Math.max((endMs + DAY_MS - fromMs) / MONTH_MS, 0.25);
 
   const groupOf = (items: CUTask[]): Group => {
     const live = items.filter(t => !isCancelled(t));
@@ -264,7 +307,7 @@ export function ProjectMetrics({ projects, phases = [] }: {
       hasTasks: tasks.length > 0,
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [projects, data, fromMs, todayMs, monthSet]);
+  }), [projects, data, fromMs, endMs, dueToMs, isCustom, todayMs, monthSet]);
 
   // ── Portfolio totals ───────────────────────────────────────────────────────
   const tot = {
@@ -309,12 +352,13 @@ export function ProjectMetrics({ projects, phases = [] }: {
 
   // Due: by due month. Achieved: by the month it was finished, whatever its due date.
   const allLive = projects.flatMap(p => p.tasks ?? []).filter(t => !isCancelled(t));
+  // Both kept inside the period, which a custom range can start or end mid-month.
   const dueChart = (items: CUTask[]) => months.map(m => ({
     month: monthLabel(m),
-    due: items.filter(t => t.due_date && monthKey(new Date(parseInt(t.due_date))) === m).length,
+    due: items.filter(t => dueInPeriod(t) && monthKey(new Date(parseInt(t.due_date!))) === m).length,
     achieved: items.filter(t => {
       const f = isAchieved(t) ? finishedAt(t) : null;
-      return f !== null && monthKey(new Date(f)) === m;
+      return f !== null && inPeriod(f) && monthKey(new Date(f)) === m;
     }).length,
   }));
   const delivChart = dueChart(allLive.filter(t => !isMilestone(t)));
@@ -336,11 +380,16 @@ export function ProjectMetrics({ projects, phases = [] }: {
     const consumedIn = (m: string) => sumBy(rows.filter(r => r.month === m), r => r.billable);
     const budget = trendP.budget_hours;
     const billableToDate = trendP.billableHours ?? 0;
+    // Logged after the period's end (a custom range ending before today).
+    const afterPeriod = data.billableAfter?.[String(trendP.id)] ?? 0;
     const tasks = trendP.tasks ?? [];
-    return months.map((m, i) => {
+    // Months that have started by the period's end; each point is as at month
+    // end, or the period's end in its last month.
+    const shown = months.filter(m => { const [y, mo] = m.split("-").map(Number); return new Date(y, mo - 1, 1).getTime() <= endMs; });
+    return shown.map((m, i) => {
       const [y, mo] = m.split("-").map(Number);
-      const end = Math.min(new Date(y, mo, 1).getTime() - 1, todayMs + DAY_MS - 1);
-      const after = sumBy(months.slice(i + 1), consumedIn);
+      const end = Math.min(new Date(y, mo, 1).getTime() - 1, endMs + DAY_MS - 1);
+      const after = sumBy(shown.slice(i + 1), consumedIn) + afterPeriod;
       const created  = tasks.filter(t => (msOf(t.date_created) ?? 0) <= end);
       const finished = created.filter(t => isFinishedForProgress(t) && (finishedAt(t) ?? todayMs) <= end);
       const progress = created.length ? Math.round((finished.length / created.length) * 100) : 0;
@@ -520,8 +569,17 @@ export function ProjectMetrics({ projects, phases = [] }: {
         <select value={period} onChange={e => setPeriod(e.target.value as PeriodKey)} style={selStyle}>
           {PERIODS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>
+        {period === "custom" && <>
+          <input type="date" value={customFrom} max={customTo || undefined} onChange={e => setCustomFrom(e.target.value)}
+            aria-label="Period start" style={selStyle} />
+          <span style={{ fontSize: 12, color: C.textSub }}>to</span>
+          <input type="date" value={customTo} min={customFrom || undefined} onChange={e => setCustomTo(e.target.value)}
+            aria-label="Period end" style={selStyle} />
+        </>}
+        {customError && <span style={{ fontSize: 12, color: C.orange }}>{customError} — showing the last 6 months.</span>}
         <span style={{ fontSize: 12, color: C.textSub }}>
-          {from} → {to}{loading ? " · loading NetSuite hours…" : ""}
+          {from} → {to}{isCustom && dueToMs > endMs ? ` (due dates to ${isoDay(new Date(dueToMs))})` : ""}
+          {loading ? " · loading NetSuite hours…" : ""}
         </span>
         {error && <span style={{ fontSize: 12, color: C.red }}>Hours could not be loaded: {error}</span>}
         {!error && data.pendingError && <span style={{ fontSize: 12, color: C.orange }}>Pending approval unavailable: {data.pendingError}</span>}
