@@ -19,9 +19,10 @@ export async function GET() {
     const [rows, roster] = await Promise.all([
       runSuiteQL<{
         id: string; entityid: string; companyname: string | null;
-        customer_name: string | null; projectmanager: string | null;
+        customer_name: string | null; projectmanager: string | null; job_type: string | null;
       }>(`
-        SELECT id, entityid, companyname, BUILTIN.DF(customer) AS customer_name, projectmanager
+        SELECT id, entityid, companyname, BUILTIN.DF(customer) AS customer_name, projectmanager,
+               BUILTIN.DF(jobtype) AS job_type
         FROM job
         WHERE entitystatus = 2
           AND (
@@ -38,6 +39,7 @@ export async function GET() {
       projectName:  (r.companyname || r.entityid || r.id).trim(),
       customerName: (r.customer_name ?? "").trim(),
       pm:           r.projectmanager ? nameFor(roster, r.projectmanager) : "",
+      projectType:  (r.job_type ?? "").trim(),
     }));
 
     return NextResponse.json({ projects });

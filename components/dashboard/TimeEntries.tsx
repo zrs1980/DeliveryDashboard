@@ -30,8 +30,9 @@ const LONG_ENTRY_HOURS = 4;
  * entry shows blue instead, so the selection stays visible. Anything else
  * (rejected) keeps the plain striping.
  */
-function rowBg(e: TimeEntry, ticked: boolean, i: number): string {
+function rowBg(e: TimeEntry, ticked: boolean, i: number, wronglyBillable: boolean): string {
   if (ticked && isApprovable(e)) return C.blueBg;
+  if (wronglyBillable) return C.redBg;
   const s = e.approvalStatus.toLowerCase();
   if (s === "approved") return C.greenBg;
   if (isApprovable(e))  return C.yellowBg;
@@ -105,7 +106,14 @@ function Check({ on }: { on: boolean }) {
 // ─── Component ────────────────────────────────────────────────────────────────
 
 /** What this section needs of a project — Active Projects, MSAs and Internal projects all supply it. */
-type EntryProject = Pick<Project, "id" | "label" | "pm"> & { internal?: boolean };
+type EntryProject = Pick<Project, "id" | "label" | "pm"> & {
+  internal?: boolean;
+  /** MSA and Standard/Premium/Platinum Support: time here must never be billable. */
+  noBillable?: boolean;
+};
+
+/** Support types whose time must not be logged billable (MSAs are flagged where they load). */
+const isNoBillableType = (t: string) => /(standard|premium|platinum) support/i.test(t);
 
 /** Type filter: Internal = NetSuite "Internal" jobtype; External = everything else. */
 type TypeFilter = "all" | "internal" | "external";
@@ -149,6 +157,7 @@ export function TimeEntries({ projects: activeProjects }: { projects: Project[] 
             ? `${m.customerName} — ${m.projectName}`
             : m.projectName,
           pm:    "",
+          noBillable: true,
         })));
       })
       // Non-fatal: the section still works for Active Projects without them.
@@ -179,13 +188,14 @@ export function TimeEntries({ projects: activeProjects }: { projects: Project[] 
   useEffect(() => {
     fetch("/api/consulting-projects")
       .then(r => r.json())
-      .then((d: { projects?: Array<{ id: number; projectName: string; customerName: string; pm: string }> }) => {
+      .then((d: { projects?: Array<{ id: number; projectName: string; customerName: string; pm: string; projectType?: string }> }) => {
         setConsultingProjects((d.projects ?? []).map(p => ({
           id:    p.id,
           label: p.customerName && p.customerName !== p.projectName
             ? `${p.customerName} — ${p.projectName}`
             : p.projectName,
           pm:    p.pm,
+          noBillable: isNoBillableType(p.projectType ?? ""),
         })));
       })
       .catch(e => console.warn("[Time Entries] could not load consulting projects:", e));
@@ -622,10 +632,14 @@ export function TimeEntries({ projects: activeProjects }: { projects: Project[] 
             <tbody>
               {sorted.map((e, i) => {
                 const p = projectById.get(e.projectId);
+                // Billable time on an MSA or Standard/Premium/Platinum Support project — shouldn't happen.
+                const wronglyBillable = e.isBillable && p?.noBillable === true;
                 return (
-                  <tr key={e.id} style={{
-                    background: rowBg(e, selected.has(e.id), i),
+                  <tr key={e.id} title={wronglyBillable ? "Billable entry on an MSA / support project — should not be billable" : undefined}
+                    style={{
+                    background: rowBg(e, selected.has(e.id), i, wronglyBillable),
                     fontWeight: e.hours >= LONG_ENTRY_HOURS ? 700 : 400,
+                    boxShadow: wronglyBillable ? `inset 3px 0 0 ${C.red}` : undefined,
                   }}>
                     <td style={{ ...td, textAlign: "center", padding: "7px 4px 7px 10px" }}>
                       {/* Already approved or rejected entries can't be approved, so no box. */}
@@ -641,7 +655,10 @@ export function TimeEntries({ projects: activeProjects }: { projects: Project[] 
                       )}
                     </td>
                     <td style={{ ...td, whiteSpace: "nowrap", color: C.textMid }}>{fmtDate(e.date)}</td>
-                    <td style={td}>{p?.label ?? `Project #${e.projectId}`}</td>
+                    <td style={td}>
+                      {p?.label ?? `Project #${e.projectId}`}
+                      {wronglyBillable && <span style={{ marginLeft: 6, color: C.red, fontWeight: 700, whiteSpace: "nowrap" }}>⚠ Billable</span>}
+                    </td>
                     <td style={{ ...td, color: e.taskName ? C.text : C.textSub }}>{e.taskName ?? "—"}</td>
                     <td style={{ ...td, whiteSpace: "nowrap" }}>{e.employeeName}</td>
                     <td style={{ ...td, whiteSpace: "pre-wrap", wordBreak: "break-word", color: e.memo ? C.text : C.textSub }}>{e.memo || "—"}</td>
