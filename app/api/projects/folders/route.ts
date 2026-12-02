@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { fetchActiveProjects } from "@/lib/netsuite";
 import { extractDriveFolderId } from "@/lib/google-drive";
+import { SLACK_CHANNEL_ID } from "@/lib/slack";
 
 export const revalidate = 0;
 export const maxDuration = 30;
@@ -29,7 +30,9 @@ export async function GET() {
       // Stored bare in NetSuite ("oxide"), but chat.postMessage is happy with
       // either form and a leading # is what a PM expects to see.
       const rawChannel   = (p.slack_channel ?? "").trim();
-      const slackChannel = rawChannel ? (rawChannel.startsWith("#") ? rawChannel : `#${rawChannel}`) : null;
+      // A channel ID ("C0123ABCD") is left bare — "#C0123ABCD" would be posted as a name.
+      const slackChannel = !rawChannel ? null
+        : rawChannel.startsWith("#") || SLACK_CHANNEL_ID.test(rawChannel) ? rawChannel : `#${rawChannel}`;
 
       return {
         id:          p.id,

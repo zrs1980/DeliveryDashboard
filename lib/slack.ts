@@ -31,8 +31,12 @@ const CANVAS_ERROR_HELP: Record<string, string> = {
  * common one, and it looks nothing like a canvas collaborator problem.
  */
 const CHANNEL_ERROR_HELP: Record<string, string> = {
+  // Slack returns channel_not_found — not not_in_channel — for a PRIVATE channel
+  // the bot isn't a member of: to the bot it doesn't exist. Sharing a channel's
+  // canvas with the app does not add it to the channel, so the canvas post can
+  // work while the message to the same channel fails.
   channel_not_found:
-    "Slack doesn't recognise that channel. Check custentity_slack_channel on the NetSuite project — it should hold the channel name (e.g. \"oxide\"), not a URL or channel ID.",
+    "The Slack app can't see this channel. If it's a private (🔒) or Slack Connect channel, invite the app to it: in the channel type /invite @<app name>. Adding the app to the channel's canvas is not enough. If the app is already a member, check custentity_slack_channel on the NetSuite project holds the exact current channel name (e.g. \"oxide\") — a renamed channel won't resolve by its old name.",
   not_in_channel:
     "The Slack app isn't a member of this channel. Either invite it (/invite @<app> in the channel) or add the chat:write.public scope, then reinstall and redeploy.",
   is_archived:
@@ -49,6 +53,25 @@ const CHANNEL_ERROR_HELP: Record<string, string> = {
 
 export interface PostedMessage { channel: string; ts: string }
 
+/** A Slack conversation ID: public (C), private (G) or DM (D). */
+export const SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]{8,}$/;
+
+/** " · token: workspace X (T…) as bot Y" from auth.test, or "" if that fails. Needs no scope. */
+async function whoAmI(token: string): Promise<string> {
+  try {
+    const res = await fetch("https://slack.com/api/auth.test", {
+      method: "POST", headers: { Authorization: `Bearer ${token}` },
+    });
+    const d = (await res.json()) as { ok: boolean; team?: string; team_id?: string; user?: string; url?: string; enterprise_id?: string };
+    if (!d.ok) return "";
+    return `\nToken posts as "${d.user ?? "?"}" in workspace "${d.team ?? "?"}" (${d.team_id ?? "?"}${d.enterprise_id ? `, org ${d.enterprise_id}` : ""}, ${d.url ?? ""}).`
+      + " If that isn't the workspace the channel is in, SLACK_BOT_TOKEN is from the wrong workspace."
+      + " Otherwise, put the channel ID (channel details → About, at the bottom) in custentity_slack_channel instead of the name.";
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Post a plain message to a channel.
  *
@@ -60,7 +83,10 @@ export async function postToChannel(channel: string, text: string): Promise<Post
   const token = process.env.SLACK_BOT_TOKEN;
   if (!token) throw new Error("SLACK_BOT_TOKEN is not configured.");
 
-  const target = channel.trim();
+  // A channel ID ("C0123ABCD") goes as-is: "#C0123ABCD" would be read as a
+  // NAME and not found. A name is sent lower-case with one "#", as Slack stores it.
+  const bare   = channel.trim().replace(/^#+/, "");
+  const target = SLACK_CHANNEL_ID.test(bare) ? bare : bare ? `#${bare.toLowerCase()}` : "";
   if (!target) {
     throw new Error(
       "No Slack channel for this project. Set custentity_slack_channel on the NetSuite project record.",
@@ -80,10 +106,13 @@ export async function postToChannel(channel: string, text: string): Promise<Post
   if (!data.ok) {
     const code = data.error ?? "unknown";
     const help = CHANNEL_ERROR_HELP[code];
+    // Which workspace the token posts as — a token from another workspace (e.g.
+    // left over from the migration) can't resolve this workspace's channel names.
+    const who = code === "channel_not_found" ? await whoAmI(token) : "";
     throw new Error(
-      help
+      (help
         ? `${help}\n\nSlack error: ${code} · channel ${target}`
-        : `Slack chat.postMessage error: ${code} · channel ${target}`,
+        : `Slack chat.postMessage error: ${code} · channel ${target}`) + who,
     );
   }
 
