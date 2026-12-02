@@ -80,8 +80,19 @@ const STATUS_LISTS_PER_REQUEST = 10;
  * done task overdue (right for the overdue badge), which would drop every
  * past-due done task into This Week; with "Show Done" ticked it belongs under
  * Overdue, where its due date puts it.
+ *
+ * A task due earlier THIS week (Mon–today) stays under This Week, done or not:
+ * only tasks due before this Monday count as Overdue here. Its date still shows
+ * red, from taskBucket.
  */
 function timelineBucket(task: CUTask) {
+  if (task.due_date) {
+    const due = parseInt(task.due_date);
+    const mon = new Date();
+    mon.setHours(0, 0, 0, 0);
+    mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+    if (due >= mon.getTime() && due < startOfToday()) return "this_week";
+  }
   if (isDone(task) && task.due_date && parseInt(task.due_date) < startOfToday()) return "overdue";
   return taskBucket(task);
 }
