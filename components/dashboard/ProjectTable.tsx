@@ -13,6 +13,8 @@ import type { Project, ProjectHealth, ProjectNote, ProjectPhase, CUTask } from "
 import { ProjectTaskPanel } from "@/components/dashboard/ProjectTaskPanel";
 import { isOpenCase, caseMatchesProject, casePriorityRank, type TaskCase } from "@/components/dashboard/TaskCases";
 import { supportTier, scopeKey, type CaseScopeResult } from "@/lib/support-scope";
+import { RiskLogModal, ratingStyle } from "@/components/dashboard/RiskLogModal";
+import { riskRating, RATING_RANK, type Risk } from "@/lib/risks";
 
 interface Props {
   projects: Project[];
@@ -641,6 +643,28 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [support, scopeSig]);
 
+  // Risk log column (delivery only): every shown project's log in one request,
+  // read from custentity_loop_risk_log. A failure leaves the column usable —
+  // the pop-up shows the error rather than an empty log.
+  const [riskLog, setRiskLog] = useState<{ loading: boolean; error: string | null; byId: Record<string, Risk[]> }>(
+    { loading: false, error: null, byId: {} });
+  const [riskModal, setRiskModal] = useState<number | null>(null);
+  const riskSig = support ? "" : projects.map(p => p.id).sort((a, b) => a - b).join(",");
+  useEffect(() => {
+    if (!riskSig) return;
+    let cancelled = false;
+    setRiskLog(s => ({ ...s, loading: true, error: null }));
+    fetch(`/api/projects/risks?projectIds=${riskSig}`)
+      .then(async r => {
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+        return j as { risks: Record<string, Risk[]> };
+      })
+      .then(j => { if (!cancelled) setRiskLog({ loading: false, error: null, byId: j.risks ?? {} }); })
+      .catch(e => { if (!cancelled) setRiskLog(s => ({ ...s, loading: false, error: e instanceof Error ? e.message : String(e) })); });
+    return () => { cancelled = true; };
+  }, [riskSig]);
+
   /** Open cases on this project that the check judged billable or needing a SOW. */
   const outOfScopeFor = (p: Project) => {
     const tier = supportTier(p.projectType);
@@ -786,7 +810,7 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
   const sorted = sortProjects(projects, phases, sortKey, sortDir, variant, cases);
   // Expansion rows span the whole table. Support: expand, Project, Type,
   // Progress, Hours, Hours Left, Open Cases, Out of Scope, Renewal Date, Notes, Links.
-  const colCount = support ? 11 : 14;
+  const colCount = support ? 11 : 15;
 
   const thProps = { sortKey, sortDir, onSort: handleSort };
 
@@ -847,6 +871,16 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
           </div>
         </>
       )}
+      {riskModal !== null && (
+        <RiskLogModal
+          projectId={riskModal}
+          title={projects.find(p => p.id === riskModal)?.label ?? `Project ${riskModal}`}
+          risks={riskLog.byId[String(riskModal)] ?? []}
+          loadError={riskLog.error}
+          onRisksChange={updated => setRiskLog(s => ({ ...s, byId: { ...s.byId, [String(riskModal)]: updated } }))}
+          onClose={() => setRiskModal(null)}
+        />
+      )}
       {taskModal && (
         <TaskModal
           title={taskModal.title}
@@ -896,6 +930,16 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
               </th>
             )}
             {support && <SortTh col="renewal" {...thProps}>Renewal Date</SortTh>}
+            {!support && (
+              <th style={{
+                padding: "8px 12px", textAlign: "left",
+                fontSize: 11, fontWeight: 700, color: C.textSub,
+                textTransform: "uppercase", letterSpacing: "0.05em",
+                borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap",
+              }}>
+                Risk log
+              </th>
+            )}
             <SortTh col="notes" {...thProps}>Notes</SortTh>
             {/* Links — no sort */}
             <th style={{
@@ -1453,6 +1497,31 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
                         </button>
                       </div>
                     )}
+                  </td>}
+
+                  {/* Risk log — opens the pop-up; the chip takes the colour of the worst open rating */}
+                  {!support && <td style={cellStyle({ whiteSpace: "nowrap" })}>
+                    {(() => {
+                      const openRisks = (riskLog.byId[String(p.id)] ?? []).filter(r => r.status === "Open");
+                      const worst = openRisks
+                        .map(r => riskRating(r.likelihood, r.impact))
+                        .sort((a, b) => RATING_RANK[a] - RATING_RANK[b])[0];
+                      const s = worst ? ratingStyle(worst) : { color: C.textSub, bg: C.alt, bd: C.border };
+                      return (
+                        <button
+                          onClick={() => setRiskModal(p.id)}
+                          title={worst ? `${openRisks.length} open risk${openRisks.length !== 1 ? "s" : ""}, highest rated ${worst}` : "Open the risk log"}
+                          style={{
+                            fontSize: 11, fontWeight: 600, padding: "3px 9px", borderRadius: 5,
+                            cursor: "pointer", fontFamily: C.font,
+                            background: s.bg, color: s.color, border: `1px solid ${s.bd}`,
+                          }}
+                        >
+                          ⚠ {riskLog.loading && !riskLog.byId[String(p.id)] ? "…"
+                            : openRisks.length > 0 ? `${openRisks.length} open` : "Risks"}
+                        </button>
+                      );
+                    })()}
                   </td>}
 
                   {/* Notes */}
