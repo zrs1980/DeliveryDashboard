@@ -1332,9 +1332,9 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
                     </span>
                   </td>}
 
-                  {/* Kick-off — Implementation projects only (custentity_loop_kickoff_date) */}
+                  {/* Kick-off — Implementation and Service projects (custentity_loop_kickoff_date) */}
                   {!support && <td style={cellStyle({ whiteSpace: "nowrap" })}>
-                    {p.projectType !== "Implementation" || p.entityid === "INTERNAL" ? (
+                    {p.entityid === "INTERNAL" ? (
                       <span style={{ fontSize: 12, color: C.textSub }}>—</span>
                     ) : editingKickoff === p.id ? (
                       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>

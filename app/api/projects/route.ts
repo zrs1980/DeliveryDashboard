@@ -90,7 +90,8 @@ export async function GET(req: NextRequest) {
     // The rosters come along: staff resolves the projectmanager field to a name,
     // and the PM roster drives the most-hours fallback when that field is empty.
     // Kick-off date applies to Implementation projects (jobtype 1) only.
-    const implIds = scope !== "delivery" ? [] : rawProjects.filter(p => parseInt(p.jobtype) === 1).map(p => parseInt(p.id));
+    // Kick-off dates for every delivery project — Implementation and Service alike.
+    const kickoffIds = scope !== "delivery" ? [] : rawProjects.map(p => parseInt(p.id));
     const [timebillRows, billableRows, pmRoster, staffRoster, statusRows, kickoffRows] = await Promise.all([
       fetchTimebillHours(projectIds),
       fetchBillableHours(projectIds).catch(() => [] as Awaited<ReturnType<typeof fetchBillableHours>>),
@@ -102,7 +103,7 @@ export async function GET(req: NextRequest) {
         console.error("[/api/projects] project status:", err);
         return [] as Awaited<ReturnType<typeof fetchProjectStatuses>>;
       }),
-      fetchKickoffDates(implIds).catch(err => {
+      fetchKickoffDates(kickoffIds).catch(err => {
         console.error("[/api/projects] kick-off date:", err);
         return [] as Awaited<ReturnType<typeof fetchKickoffDates>>;
       }),

@@ -97,7 +97,7 @@ export interface Project {
   support?: SupportFields;
   pm: string;
   goliveDate: string | null;
-  /** custentity_loop_kickoff_date, YYYY-MM-DD. Implementation projects only. */
+  /** custentity_loop_kickoff_date, YYYY-MM-DD. Implementation and Service projects. */
   kickoffDate?: string | null;
   daysLeft: number | null;
   isOverdue: boolean;

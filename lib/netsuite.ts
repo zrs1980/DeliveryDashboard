@@ -423,7 +423,7 @@ export async function fetchProjectStatuses(projectIds: number[]) {
 }
 
 /**
- * Kick-off date (custentity_loop_kickoff_date) for Implementation projects.
+ * Kick-off date (custentity_loop_kickoff_date) for Implementation and Service projects.
  * Its own query, like the status, so a missing field can't fail the Projects tab.
  */
 export async function fetchKickoffDates(projectIds: number[]) {
