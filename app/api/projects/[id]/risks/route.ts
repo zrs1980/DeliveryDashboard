@@ -34,6 +34,8 @@ export async function POST(
       );
     }
     if (!risk.raised) risk.raised = new Date().toISOString().slice(0, 10);
+    // A new risk always starts Open; it can only be closed once it exists.
+    if (risk.num === 0) Object.assign(risk, { status: "Open", closed: "", resolution: "" });
     if (risk.status === "Closed" && !risk.closed) risk.closed = new Date().toISOString().slice(0, 10);
 
     const rows = await runSuiteQLAll<{ risk_log: string | null }>(

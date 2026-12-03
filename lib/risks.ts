@@ -26,6 +26,8 @@ export interface Risk {
   /** YYYY-MM-DD */
   raised:      string;
   description: string;
+  /** Free text: what happens if the risk materialises. Distinct from `impact`, the level. */
+  impactNote:  string;
   likelihood:  Likelihood;
   impact:      Impact;
   action:      string;
@@ -74,6 +76,7 @@ export function cleanRisk(v: unknown): Risk | null {
     num,
     raised:     day(r.raised),
     description,
+    impactNote: text(r.impactNote, 2000),
     likelihood,
     impact,
     action:     text(r.action, 2000),

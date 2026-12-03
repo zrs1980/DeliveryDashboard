@@ -49,7 +49,7 @@ function RatingBadge({ rating }: { rating: RiskRating }) {
 type Draft = Omit<Risk, "num"> & { num: number };
 
 const blankDraft = (): Draft => ({
-  num: 0, raised: todayIso(), description: "", likelihood: "Possible", impact: "Medium",
+  num: 0, raised: todayIso(), description: "", impactNote: "", likelihood: "Possible", impact: "Medium",
   action: "", ownerId: null, ownerName: "", nextCheck: "", status: "Open", closed: "", resolution: "",
 });
 
@@ -193,7 +193,7 @@ export function RiskLogModal({ projectId, title, risks, loadError, onRisksChange
                   </select>
                 </div>
                 <div>
-                  <span style={label}>Impact</span>
+                  <span style={label}>Impact level</span>
                   <select value={draft.impact} onChange={e => set("impact", e.target.value as Impact)} style={input}>
                     {IMPACTS.map(i => <option key={i}>{i}</option>)}
                   </select>
@@ -222,17 +222,22 @@ export function RiskLogModal({ projectId, title, risks, loadError, onRisksChange
                 </div>
                 <div>
                   <span style={label}>Status</span>
-                  <select
-                    value={draft.status}
-                    onChange={e => {
-                      const status = e.target.value as RiskStatus;
-                      setDraft(d => d ? { ...d, status, closed: status === "Closed" ? d.closed || todayIso() : d.closed } : d);
-                    }}
-                    style={input}
-                  >
-                    <option>Open</option>
-                    <option>Closed</option>
-                  </select>
+                  {/* A new risk is always Open; it can be closed once it exists. */}
+                  {draft.num === 0 ? (
+                    <div style={{ ...input, background: C.alt, color: C.textMid }}>Open</div>
+                  ) : (
+                    <select
+                      value={draft.status}
+                      onChange={e => {
+                        const status = e.target.value as RiskStatus;
+                        setDraft(d => d ? { ...d, status, closed: status === "Closed" ? d.closed || todayIso() : d.closed } : d);
+                      }}
+                      style={input}
+                    >
+                      <option>Open</option>
+                      <option>Closed</option>
+                    </select>
+                  )}
                 </div>
                 {draft.status === "Closed" && (
                   <div>
@@ -245,6 +250,11 @@ export function RiskLogModal({ projectId, title, risks, loadError, onRisksChange
                 <div>
                   <span style={label}>Risk (description)</span>
                   <textarea rows={3} value={draft.description} onChange={e => set("description", e.target.value)}
+                    style={{ ...input, resize: "vertical" }} />
+                </div>
+                <div>
+                  <span style={label}>Impact</span>
+                  <textarea rows={3} value={draft.impactNote} onChange={e => set("impactNote", e.target.value)}
                     style={{ ...input, resize: "vertical" }} />
                 </div>
                 <div>
@@ -281,8 +291,9 @@ export function RiskLogModal({ projectId, title, risks, loadError, onRisksChange
                   <th style={th}>#</th>
                   <th style={th}>Date raised</th>
                   <th style={{ ...th, minWidth: 220 }}>Risk</th>
+                  <th style={{ ...th, minWidth: 180 }}>Impact</th>
                   <th style={th}>Likelihood</th>
-                  <th style={th}>Impact</th>
+                  <th style={th}>Impact level</th>
                   <th style={th}>Rating</th>
                   <th style={{ ...th, minWidth: 200 }}>Action taken</th>
                   <th style={th}>Owner</th>
@@ -293,7 +304,7 @@ export function RiskLogModal({ projectId, title, risks, loadError, onRisksChange
               </thead>
               <tbody>
                 {open.length === 0 ? (
-                  <tr><td colSpan={11} style={{ ...td, color: C.textSub, textAlign: "center", padding: 16 }}>
+                  <tr><td colSpan={12} style={{ ...td, color: C.textSub, textAlign: "center", padding: 16 }}>
                     {loadError ? "Risks couldn't be loaded." : "No open risks."}
                   </td></tr>
                 ) : open
@@ -308,6 +319,7 @@ export function RiskLogModal({ projectId, title, risks, loadError, onRisksChange
                         <td style={{ ...td, fontFamily: C.mono, fontWeight: 700 }}>{r.num}</td>
                         <td style={{ ...td, whiteSpace: "nowrap" }}>{fmtDay(r.raised)}</td>
                         <td style={{ ...td, ...wrap }}>{r.description}</td>
+                        <td style={{ ...td, ...wrap, color: r.impactNote ? C.text : C.textSub }}>{r.impactNote || "—"}</td>
                         <td style={td}>{r.likelihood}</td>
                         <td style={td}>{r.impact}</td>
                         <td style={td}><RatingBadge rating={riskRating(r.likelihood, r.impact)} /></td>
