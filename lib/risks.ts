@@ -30,6 +30,8 @@ export interface Risk {
   impactNote:  string;
   likelihood:  Likelihood;
   impact:      Impact;
+  /** Free text: the planned actions to mitigate the risk. */
+  mitigation:  string;
   action:      string;
   /** NetSuite employee id. The name is kept too, so a departed owner still reads. */
   ownerId:     number | null;
@@ -79,6 +81,7 @@ export function cleanRisk(v: unknown): Risk | null {
     impactNote: text(r.impactNote, 2000),
     likelihood,
     impact,
+    mitigation: text(r.mitigation, 2000),
     action:     text(r.action, 2000),
     ownerId,
     ownerName:  text(r.ownerName, 200),

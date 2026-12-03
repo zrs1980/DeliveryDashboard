@@ -50,7 +50,7 @@ type Draft = Omit<Risk, "num"> & { num: number };
 
 const blankDraft = (): Draft => ({
   num: 0, raised: todayIso(), description: "", impactNote: "", likelihood: "Possible", impact: "Medium",
-  action: "", ownerId: null, ownerName: "", nextCheck: "", status: "Open", closed: "", resolution: "",
+  mitigation: "", action: "", ownerId: null, ownerName: "", nextCheck: "", status: "Open", closed: "", resolution: "",
 });
 
 const label: React.CSSProperties = {
@@ -258,6 +258,11 @@ export function RiskLogModal({ projectId, title, risks, loadError, onRisksChange
                     style={{ ...input, resize: "vertical" }} />
                 </div>
                 <div>
+                  <span style={label}>Actions to mitigate it</span>
+                  <textarea rows={3} value={draft.mitigation} onChange={e => set("mitigation", e.target.value)}
+                    style={{ ...input, resize: "vertical" }} />
+                </div>
+                <div>
                   <span style={label}>Action taken</span>
                   <textarea rows={3} value={draft.action} onChange={e => set("action", e.target.value)}
                     style={{ ...input, resize: "vertical" }} />
@@ -295,6 +300,7 @@ export function RiskLogModal({ projectId, title, risks, loadError, onRisksChange
                   <th style={th}>Likelihood</th>
                   <th style={th}>Impact level</th>
                   <th style={th}>Rating</th>
+                  <th style={{ ...th, minWidth: 200 }}>Actions to mitigate it</th>
                   <th style={{ ...th, minWidth: 200 }}>Action taken</th>
                   <th style={th}>Owner</th>
                   <th style={th}>Next check</th>
@@ -304,7 +310,7 @@ export function RiskLogModal({ projectId, title, risks, loadError, onRisksChange
               </thead>
               <tbody>
                 {open.length === 0 ? (
-                  <tr><td colSpan={12} style={{ ...td, color: C.textSub, textAlign: "center", padding: 16 }}>
+                  <tr><td colSpan={13} style={{ ...td, color: C.textSub, textAlign: "center", padding: 16 }}>
                     {loadError ? "Risks couldn't be loaded." : "No open risks."}
                   </td></tr>
                 ) : open
@@ -323,6 +329,7 @@ export function RiskLogModal({ projectId, title, risks, loadError, onRisksChange
                         <td style={td}>{r.likelihood}</td>
                         <td style={td}>{r.impact}</td>
                         <td style={td}><RatingBadge rating={riskRating(r.likelihood, r.impact)} /></td>
+                        <td style={{ ...td, ...wrap, color: r.mitigation ? C.text : C.textSub }}>{r.mitigation || "—"}</td>
                         <td style={{ ...td, ...wrap, color: r.action ? C.text : C.textSub }}>{r.action || "—"}</td>
                         <td style={{ ...td, whiteSpace: "nowrap" }}>{r.ownerName || "—"}</td>
                         <td
