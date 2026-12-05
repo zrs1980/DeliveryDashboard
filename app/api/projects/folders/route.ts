@@ -15,12 +15,22 @@ export const maxDuration = 30;
  * Slack channel. Deliberately not /api/projects — that one also fans out to
  * ClickUp for every project, which is far too heavy to populate a dropdown.
  */
-export async function GET() {
+export async function GET(req: Request) {
   const session = await auth();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
-    const rows = await fetchActiveProjects();
+    // ?include=msaTasks adds the MSA projects opted into the Tasks tab. The Tasks
+    // tab's week-end report needs their Slack channel; without them an MSA project
+    // is simply absent here and reads as "no Slack channel" however the field is set.
+    // Opt-in, so the Process meeting dropdown keeps its delivery-only list.
+    const includeMsa = new URL(req.url).searchParams.get("include") === "msaTasks";
+    const [delivery, msa] = await Promise.all([
+      fetchActiveProjects(),
+      includeMsa ? fetchActiveProjects("msaTasks") : Promise.resolve([]),
+    ]);
+    const seen = new Set(delivery.map(p => p.id));
+    const rows = [...delivery, ...msa.filter(p => !seen.has(p.id))];
 
     const projects = rows.map(p => {
       const client      = p.customer_name || p.companyname || "";

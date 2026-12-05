@@ -108,17 +108,22 @@ export function DeliverablesReportModal({ project, tasks, sectionLabel, onClose 
   const [result,  setResult]  = useState<{ ok: boolean; error?: string } | null>(null);
   const [channel, setChannel] = useState<string | null | undefined>(undefined);  // undefined = loading
   const [loadError, setLoadError] = useState<string | null>(null);
+  // "Project not in the list" and "field empty" are different fixes — say which.
+  const [projectFound, setProjectFound] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/projects/folders")
+    // include=msaTasks: the Tasks tab also lists opted-in MSA projects.
+    fetch("/api/projects/folders?include=msaTasks")
       .then(r => r.json())
       // The route passes the SuiteQL id through, so it arrives as a string ("18380")
       // while Project.id is a number — compare as numbers or nothing ever matches.
       .then((d: { projects?: Array<{ id: number | string; slackChannel: string | null }>; error?: string }) => {
         if (cancelled) return;
         if (!d.projects) throw new Error(d.error ?? "No project list returned");
-        setChannel(d.projects.find(p => Number(p.id) === project.id)?.slackChannel ?? null);
+        const match = d.projects.find(p => Number(p.id) === project.id);
+        setProjectFound(!!match);
+        setChannel(match?.slackChannel ?? null);
       })
       // A failed lookup is not "the field is empty" — say which it was.
       .catch(e => {
@@ -211,7 +216,9 @@ export function DeliverablesReportModal({ project, tasks, sectionLabel, onClose 
           }}>
             {loadError
               ? `Couldn't look up this project's Slack channel: ${loadError}`
-              : "This project has no Slack channel. Set custentity_slack_channel on the NetSuite project record."}
+              : projectFound
+                ? "This project has no Slack channel. Set custentity_slack_channel on the NetSuite project record."
+                : "This project wasn't in the active project list (it must be In Progress), so its Slack channel couldn't be read."}
           </div>
         )}
 
