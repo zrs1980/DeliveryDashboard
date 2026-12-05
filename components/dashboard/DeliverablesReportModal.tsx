@@ -8,8 +8,8 @@ import type { CUTask, Project } from "@/lib/types";
  * "Post Deliverables Week End Report" — posts a status report of the tasks in
  * the Tasks tab's selected section (Overdue, This Week, …) for the selected
  * project to the project's Slack channel: done ones first with a ✅, then the
- * rest with a ❌, then those waiting on the customer with a ⚠️, each group
- * followed by its count.
+ * rest with a ❌, then those waiting on the customer with a ⚠️, then cancelled
+ * ones with a 🚫, each group followed by its count.
  *
  * The channel is custentity_slack_channel on the NetSuite job, read through
  * /api/projects/folders (Project doesn't carry it). The text is built here so the
@@ -54,15 +54,26 @@ function isWaitingOnCustomer(task: CUTask): boolean {
   return s.includes("awaiting") || s.includes("input required");
 }
 
+/**
+ * Cancelled tasks are reported in their own group: they are not outstanding
+ * work, so counting them as Pending overstates what's left, and they are not
+ * done either (isDone is deliberately false for them).
+ */
+function isCancelled(task: CUTask): boolean {
+  const s = task.status.status.trim().toLowerCase();
+  return s === "cancelled" || s === "canceled";
+}
+
 function buildReport(
   project: Project, tasks: CUTask[], sectionLabel: string, sentAt: Date,
-): { text: string; done: number; open: number; waiting: number } {
+): { text: string; done: number; open: number; waiting: number; cancelled: number } {
   const byPriority = (a: CUTask, b: CUTask) =>
     priorityRank(a) - priorityRank(b) || a.name.localeCompare(b.name);
-  const done    = tasks.filter(isDone).sort(byPriority);
-  const notDone = tasks.filter(t => !isDone(t));
-  const open    = notDone.filter(t => !isWaitingOnCustomer(t)).sort(byPriority);
-  const waiting = notDone.filter(isWaitingOnCustomer).sort(byPriority);
+  const done      = tasks.filter(isDone).sort(byPriority);
+  const cancelled = tasks.filter(t => !isDone(t) && isCancelled(t)).sort(byPriority);
+  const notDone   = tasks.filter(t => !isDone(t) && !isCancelled(t));
+  const open      = notDone.filter(t => !isWaitingOnCustomer(t)).sort(byPriority);
+  const waiting   = notDone.filter(isWaitingOnCustomer).sort(byPriority);
 
   const sentLabel = sentAt.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 
@@ -81,8 +92,15 @@ function buildReport(
     "*Waiting on customer*",
     ...(waiting.length ? waiting.map(t => taskLine(t, "⚠️")) : ["_None_"]),
     `*Waiting on customer: ${waiting.length}*`,
+    "",
+    "*Cancelled*",
+    ...(cancelled.length ? cancelled.map(t => taskLine(t, "🚫")) : ["_None_"]),
+    `*Cancelled deliverables: ${cancelled.length}*`,
   ];
-  return { text: lines.join("\n"), done: done.length, open: open.length, waiting: waiting.length };
+  return {
+    text: lines.join("\n"),
+    done: done.length, open: open.length, waiting: waiting.length, cancelled: cancelled.length,
+  };
 }
 
 export function DeliverablesReportModal({ project, tasks, sectionLabel, onClose }: Props) {
@@ -174,7 +192,7 @@ export function DeliverablesReportModal({ project, tasks, sectionLabel, onClose 
             fontSize: 11, fontWeight: 700, color: C.textSub,
             textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 8,
           }}>
-            Preview — {sectionLabel} · {report.done} done · {report.open} pending · {report.waiting} waiting on customer
+            Preview — {sectionLabel} · {report.done} done · {report.open} pending · {report.waiting} waiting on customer · {report.cancelled} cancelled
           </div>
           <pre style={{
             fontFamily: C.mono, fontSize: 11, lineHeight: 1.6,
