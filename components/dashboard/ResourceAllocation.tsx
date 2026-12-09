@@ -478,13 +478,28 @@ function ClassChips({
 // ─── Sub-tab / Forecast helpers ───────────────────────────────────────────
 
 type SubTab = "allocation" | "forecast";
-type ForecastPeriod = "week" | "month" | "quarter" | "wtd" | "mtd" | "qtd" | "custom";
+type ForecastPeriod = "week" | "nextWeek" | "month" | "nextMonth" | "quarter" | "wtd" | "mtd" | "qtd" | "custom";
 
 const PERIOD_LABELS: Record<ForecastPeriod, string> = {
-  week: "Week", month: "Month", quarter: "Quarter",
+  week: "Week", nextWeek: "Next Week", month: "Month", nextMonth: "Next Month", quarter: "Quarter",
   wtd: "WTD", mtd: "MTD", qtd: "QTD",
   custom: "Custom",
 };
+
+/**
+ * Periods that look FORWARD. Their start is clamped to today, so the forecast
+ * answers "how much bench does this person have from now until the period ends".
+ *
+ * Why clamp: /api/resources only returns allocations with endDate >= today. An
+ * allocation that finished on, say, the 4th is absent, so the days before today
+ * read as unallocated and showed up as Bench on someone fully booked from today
+ * on (25.6h / 14% on a fully allocated consultant, Dec 2026). The past part of
+ * the period is also not something anyone can still allocate.
+ *
+ * The *TD periods are backward-looking by definition and are not clamped — but
+ * they suffer the same missing-ended-allocations gap, so treat them with care.
+ */
+const FORWARD_PERIODS = new Set<ForecastPeriod>(["week", "nextWeek", "month", "nextMonth", "quarter", "custom"]);
 
 /** Inclusive ISO date range for the Custom period. */
 interface CustomRange { start: string; end: string }
@@ -538,9 +553,20 @@ const RAG_EPSILON_H = 0.05;
 const ragFromGap = (gapHours: number): "green" | "yellow" | "red" =>
   gapHours >= -RAG_EPSILON_H ? "green" : "red";
 
-function getPeriodBounds(period: ForecastPeriod, today: Date, custom?: CustomRange): { start: Date; end: Date } {
+/**
+ * The window the forecast measures. For FORWARD_PERIODS the start is clamped to
+ * today (see there); `clamped` says whether that happened, for the label. A range
+ * wholly in the past comes back with start > end, i.e. zero working days.
+ */
+function getPeriodBounds(period: ForecastPeriod, today: Date, custom?: CustomRange): { start: Date; end: Date; clamped: boolean } {
   const d = new Date(today);
   d.setHours(0, 0, 0, 0);
+  const { start, end } = rawPeriodBounds(period, d, custom);
+  if (FORWARD_PERIODS.has(period) && start < d) return { start: d, end, clamped: true };
+  return { start, end, clamped: false };
+}
+
+function rawPeriodBounds(period: ForecastPeriod, d: Date, custom?: CustomRange): { start: Date; end: Date } {
 
   if (period === "custom") {
     const s = parseISODate(custom?.start);
@@ -569,6 +595,17 @@ function getPeriodBounds(period: ForecastPeriod, today: Date, custom?: CustomRan
       e.setDate(s.getDate() + 6);
       return { start: s, end: e };
     }
+    case "nextWeek": {
+      const s = getMondayOf(d);
+      s.setDate(s.getDate() + 7);
+      const e = new Date(s);
+      e.setDate(s.getDate() + 6);
+      return { start: s, end: e };
+    }
+    case "nextMonth": return {
+      start: new Date(d.getFullYear(), d.getMonth() + 1, 1),
+      end:   new Date(d.getFullYear(), d.getMonth() + 2, 0),
+    };
     case "wtd":  return { start: getMondayOf(d), end: d };
     case "month": return {
       start: new Date(d.getFullYear(), d.getMonth(), 1),
@@ -609,16 +646,20 @@ function fmtDateShort(d: Date): string {
 }
 
 function getPeriodDisplayLabel(period: ForecastPeriod, today: Date, custom?: CustomRange): string {
-  const { start, end } = getPeriodBounds(period, today, custom);
+  const { start, end, clamped } = getPeriodBounds(period, today, custom);
+  if (start > end) return "Range is in the past — the forecast only looks forward";
   const q = Math.floor(today.getMonth() / 3) + 1;
+  const range = `${clamped ? "Today" : fmtDateShort(start)} – ${fmtDateShort(end)}`;
   switch (period) {
-    case "custom":  return `${fmtDateShort(start)} – ${fmtDateShort(end)}`;
-    case "week":    return `${fmtDateShort(start)} – ${fmtDateShort(end)}`;
-    case "wtd":     return `${fmtDateShort(start)} – Today`;
-    case "month":   return today.toLocaleDateString("en-AU", { month: "long", year: "numeric" });
-    case "mtd":     return `${fmtDateShort(start)} – Today`;
-    case "quarter": return `Q${q} ${today.getFullYear()} · ${fmtDateShort(start)} – ${fmtDateShort(end)}`;
-    case "qtd":     return `Q${q} ${today.getFullYear()} – Today`;
+    case "custom":    return range;
+    case "week":      return range;
+    case "nextWeek":  return range;
+    case "wtd":       return `${fmtDateShort(start)} – Today`;
+    case "month":     return `${today.toLocaleDateString("en-AU", { month: "long", year: "numeric" })} · ${range}`;
+    case "nextMonth": return start.toLocaleDateString("en-AU", { month: "long", year: "numeric" });
+    case "mtd":       return `${fmtDateShort(start)} – Today`;
+    case "quarter":   return `Q${q} ${today.getFullYear()} · ${range}`;
+    case "qtd":       return `Q${q} ${today.getFullYear()} – Today`;
   }
 }
 

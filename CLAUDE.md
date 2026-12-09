@@ -630,7 +630,15 @@ Sub-group headers only render when a band has more than one type; single-type ba
 
 ### Forecast period filter
 
-Periods: `week · month · quarter · WTD · MTD · QTD · custom`. Selecting **Custom** reveals two date inputs plus a Reset (back to Monday-this-week → +4 weeks). `getPeriodBounds(period, today, customRange)` resolves all of them; `forecastData` depends on `customRange`.
+Periods: `week · next week · month · next month · quarter · WTD · MTD · QTD · custom`.
+
+**Forward periods start today, not at the period start** (`FORWARD_PERIODS`: week,
+next week, month, next month, quarter, custom). The tab answers "how much bench
+does this person have left to allocate". It also has to: `/api/resources` only
+returns allocations with `endDate >= SYSDATE`, so an allocation that ended earlier
+in the period is missing and its days read as Bench — a fully booked consultant
+showed 25.6h / 14% bench for December. The *TD periods are backward-looking, are
+not clamped, and still have that gap. Selecting **Custom** reveals two date inputs plus a Reset (back to Monday-this-week → +4 weeks). `getPeriodBounds(period, today, customRange)` resolves all of them; `forecastData` depends on `customRange`.
 
 Three guards, each surfaced in the UI rather than applied silently:
 
