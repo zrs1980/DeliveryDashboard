@@ -67,7 +67,9 @@ const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   // one-line change here.
   { id: "fireflies",  label: "Fireflies Meetings", icon: "🪰" },
   { id: "wiki",             label: "Company Wiki",    icon: "📚" },
-  { id: "service-requests", label: "Service Requests", icon: "💼" },
+  // "service-requests" is hidden from the nav (Dec 2026), not removed — its Tab
+  // id, render branch and views stay. Restore with:
+  //   { id: "service-requests", label: "Service Requests", icon: "💼" },
   { id: "employee",         label: "My Leave",         icon: "🌴" },
   // ⚠ ONE CUSTOMERS TAB, NOT THREE. It used to sit beside "Customer Success"
   // and "CRM", each with its own account list reached from its own nav entry,
