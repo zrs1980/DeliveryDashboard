@@ -57,6 +57,9 @@ export async function GET() {
       FROM resourceallocation ra
       LEFT JOIN job j ON j.id = ra.project
       WHERE ra.endDate >= SYSDATE
+        -- Allocations on an inactivated project are hidden like the project itself.
+        -- LEFT JOIN, so an allocation with no job row is kept rather than dropped.
+        AND (j.id IS NULL OR j.isinactive = 'F')
       ORDER BY ra.allocationResource, ra.startDate
     `),
       getActiveJobResources().catch(() => ({} as Awaited<ReturnType<typeof getActiveJobResources>>)),

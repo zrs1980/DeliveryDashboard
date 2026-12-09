@@ -19,6 +19,7 @@ export async function GET() {
         SELECT id, entityid, companyname, projectmanager
         FROM job
         WHERE entitystatus = 2
+          AND isinactive = 'F'
           AND LOWER(BUILTIN.DF(jobtype)) = 'internal'
         ORDER BY companyname ASC
       `),

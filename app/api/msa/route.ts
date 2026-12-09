@@ -51,6 +51,7 @@ export async function GET() {
         custentity_project_golive_date       AS golive_date
       FROM job
       WHERE entitystatus = 2
+        AND isinactive = 'F'
         AND LOWER(BUILTIN.DF(jobtype)) LIKE '%managed%'
       ORDER BY customer_name ASC
     `);

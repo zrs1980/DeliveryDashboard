@@ -386,6 +386,8 @@ export async function fetchActiveProjects(scope: ProjectScope = "delivery") {
       custentity_project_folder            AS project_folder${SCOPE_EXTRA_COLUMNS[scope]}
     FROM job
     WHERE entitystatus = 2
+      -- An inactivated project can still sit at In Progress; it must not show.
+      AND isinactive = 'F'
       AND ${SCOPE_FILTER[scope]}
     ORDER BY custentity_project_golive_date ASC
   `);
@@ -604,6 +606,7 @@ export async function fetchAllPhases() {
     FROM projecttask pt
     JOIN job j ON j.id = pt.project
     WHERE j.entitystatus = 2
+      AND j.isinactive = 'F'
       AND j.jobtype IN (1, 2)
     ORDER BY j.id, pt.id ASC
   `);

@@ -56,6 +56,7 @@ export async function GET() {
         j.isproductivetime                     AS is_productive_time
       FROM job j
       WHERE j.entitystatus = 2
+        AND j.isinactive = 'F'
       ORDER BY j.companyname
     `);
 

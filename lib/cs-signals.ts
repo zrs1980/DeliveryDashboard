@@ -156,7 +156,7 @@ export async function computeAllSignals(
     SELECT id, entitystatus,
            custentity_ceba_project_budget_hours AS budget_hours,
            custentity_project_remaining_hours   AS remaining_hours
-    FROM job WHERE entitystatus = 2
+    FROM job WHERE entitystatus = 2 AND isinactive = 'F'
   `);
 
   const activeProjectIds: string[] = [];

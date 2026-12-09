@@ -152,7 +152,7 @@ export async function GET() {
         ra.allocationUnit,
         ra.percentOfTime
       FROM resourceallocation ra
-      JOIN job j ON j.id = ra.project AND j.entitystatus = 2
+      JOIN job j ON j.id = ra.project AND j.entitystatus = 2 AND j.isinactive = 'F'
       WHERE ra.allocationResource IN (${empList})
         AND ra.endDate >= ADD_MONTHS(SYSDATE, -6)
       ORDER BY ra.allocationResource, ra.startDate

@@ -104,7 +104,7 @@ async function fetchCounts(index: CustomerProjectIndex) {
   };
 
   const [projRows, caseRows] = await Promise.all([
-    runSuiteQLAll<{ id: string }>(`SELECT id FROM job WHERE entitystatus = 2`),
+    runSuiteQLAll<{ id: string }>(`SELECT id FROM job WHERE entitystatus = 2 AND isinactive = 'F'`),
     runSuiteQLAll<{ company: string; created: string; status: string | null }>(`
       SELECT sc.company,
              TO_CHAR(sc.createddate, 'YYYY-MM-DD') AS created,

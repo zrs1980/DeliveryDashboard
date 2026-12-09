@@ -25,6 +25,7 @@ export async function GET() {
                BUILTIN.DF(jobtype) AS job_type
         FROM job
         WHERE entitystatus = 2
+          AND isinactive = 'F'
           AND (
                LOWER(BUILTIN.DF(jobtype)) LIKE '%consulting%'
             OR LOWER(BUILTIN.DF(jobtype)) LIKE '%support%'
