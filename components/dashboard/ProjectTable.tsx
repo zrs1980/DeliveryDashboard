@@ -21,8 +21,8 @@ interface Props {
   phases: ProjectPhase[];
   onProjectsChange: (updated: Project[]) => void;
   /**
-   * "support" — the Projects tab's Support projects list: no PM, Billable, Phase,
-   * Budget Fit or Go-Live columns; Progress is hours consumed; Hours shows
+   * "support" — the Projects tab's Support projects list: no PM, Billable, Phase
+   * or Go-Live columns; Progress is hours consumed; Hours shows
    * consumed / total for MSAs only and Hours Left is MSA-only; adds Open Cases
    * and Renewal Date; sorts by type first.
    */
@@ -41,7 +41,6 @@ type SortKey =
   | "billable"
   | "rem"
   | "phase"
-  | "budgetFit"
   | "golive"
   | "kickoff"
   | "renewal"
@@ -144,28 +143,6 @@ function getActivePhase(phases: ProjectPhase[], projectId: number): ProjectPhase
   return inProgress.reduce((a, b) => b.phaseId > a.phaseId ? b : a);
 }
 
-function getBudgetFit(
-  phases: ProjectPhase[],
-  projectId: number,
-  rem: number
-): { label: string; color: string; rank: number } {
-  const projectPhases = phases.filter(ph => ph.projectId === projectId);
-  if (projectPhases.length === 0) return { label: "—", color: C.textSub, rank: 1 };
-
-  const sumPhaseRemaining = projectPhases.reduce(
-    (sum, ph) => sum + (ph.budgetedHours - ph.actualHours),
-    0
-  );
-
-  if (sumPhaseRemaining > rem + 5) {
-    return { label: "⚠ Short", color: C.red, rank: 0 };
-  } else if (Math.abs(sumPhaseRemaining - rem) <= 5) {
-    return { label: "~OK", color: C.yellow, rank: 1 };
-  } else {
-    return { label: "✓ OK", color: C.green, rank: 2 };
-  }
-}
-
 function sortProjects(
   projects: Project[],
   phases: ProjectPhase[],
@@ -222,12 +199,6 @@ function sortProjects(
         const phA = getActivePhase(phases, a.id)?.phaseName ?? "";
         const phB = getActivePhase(phases, b.id)?.phaseName ?? "";
         cmp = phA.localeCompare(phB);
-        break;
-      }
-      case "budgetFit": {
-        const bfA = getBudgetFit(phases, a.id, a.rem).rank;
-        const bfB = getBudgetFit(phases, b.id, b.rem).rank;
-        cmp = bfA - bfB;
         break;
       }
       case "kickoff":
@@ -810,7 +781,7 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
   const sorted = sortProjects(projects, phases, sortKey, sortDir, variant, cases);
   // Expansion rows span the whole table. Support: expand, Project, Type,
   // Progress, Hours, Hours Left, Open Cases, Out of Scope, Renewal Date, Notes, Links.
-  const colCount = support ? 11 : 15;
+  const colCount = support ? 11 : 14;
 
   const thProps = { sortKey, sortDir, onSort: handleSort };
 
@@ -912,7 +883,6 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
             {!support && <SortTh col="billable" {...thProps}>Billable</SortTh>}
             <SortTh col="rem" {...thProps}>Hours Left</SortTh>
             {!support && <SortTh col="phase" {...thProps}>Phase</SortTh>}
-            {!support && <SortTh col="budgetFit" {...thProps}>Budget Fit</SortTh>}
             {!support && <SortTh col="kickoff" {...thProps}>Kick-off</SortTh>}
             {!support && <SortTh col="golive" {...thProps}>Go-Live</SortTh>}
             {support && <SortTh col="cases" {...thProps}>Open Cases</SortTh>}
@@ -971,8 +941,6 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
                 ? activePhase.phaseName.slice(0, 14) + "…"
                 : activePhase.phaseName
               : null;
-
-            const budgetFit = getBudgetFit(phases, p.id, p.rem);
 
             const borderB = anyExpanded ? "none" : `1px solid ${C.border}`;
             const cellStyle = (extra?: React.CSSProperties): React.CSSProperties => ({
@@ -1323,13 +1291,6 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
                     ) : (
                       <span style={{ fontSize: 12, color: C.textSub }}>—</span>
                     )}
-                  </td>}
-
-                  {/* Budget Fit */}
-                  {!support && <td style={cellStyle()}>
-                    <span style={{ fontFamily: C.mono, fontSize: 12, fontWeight: 700, color: budgetFit.color }}>
-                      {budgetFit.label}
-                    </span>
                   </td>}
 
                   {/* Kick-off — Implementation and Service projects (custentity_loop_kickoff_date) */}

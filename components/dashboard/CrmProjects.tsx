@@ -13,7 +13,7 @@ import type { Project } from "@/lib/types";
 //
 // ⚠ `ProjectTable` IS REUSED, NOT REIMPLEMENTED — the same component the
 // Portfolio Overview renders, so the health badge, progress-vs-burn bar, hours,
-// billable split, budget fit, go-live countdown, notes and the row drill-down
+// billable split, go-live countdown, notes and the row drill-down
 // are identical in both places and cannot drift. Same reasoning as
 // ProjectTaskPanel being shared between Portfolio Overview and the PM tab.
 //
