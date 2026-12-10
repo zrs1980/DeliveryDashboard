@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { getGoogleCalendarClient } from "@/lib/google-tokens";
 import { google } from "googleapis";
+import { encodeHeader } from "@/lib/gmail-send";
 import { PTO_APPROVER_EMAILS } from "@/lib/constants";
 
 function buildMime(from: string, to: string, subject: string, body: string): string {
@@ -10,7 +11,7 @@ function buildMime(from: string, to: string, subject: string, body: string): str
   return [
     `From: ${from}`,
     `To: ${to}`,
-    `Subject: ${subject}`,
+    `Subject: ${encodeHeader(subject)}`,
     `MIME-Version: 1.0`,
     `Content-Type: text/plain; charset="UTF-8"`,
     "",

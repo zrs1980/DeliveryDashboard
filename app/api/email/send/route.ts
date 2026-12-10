@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { google } from "googleapis";
+import { encodeHeader } from "@/lib/gmail-send";
 import { auth } from "@/auth";
 import { getGoogleCalendarClient } from "@/lib/google-tokens";
 
@@ -23,7 +24,7 @@ function buildMimeMessage(
   const headers = [
     `From: ${from}`,
     `To: ${to}`,
-    `Subject: ${subject}`,
+    `Subject: ${encodeHeader(subject)}`,
     `MIME-Version: 1.0`,
   ];
 

@@ -39,12 +39,32 @@ export interface SendInput {
   replyTo?: string;
 }
 
+/**
+ * A header value safe to put in a raw MIME message. Headers must be 7-bit
+ * ASCII: a raw UTF-8 subject reaches the recipient's client undeclared, so an
+ * em dash reads as "â€”". Non-ASCII values become RFC 2047 encoded-words
+ * (=?UTF-8?B?…?=), split so each stays under the 75-character limit and no
+ * character is cut in half. Pure ASCII passes through untouched.
+ */
+export function encodeHeader(value: string): string {
+  if (/^[\x20-\x7E]*$/.test(value)) return value;
+  const words: string[] = [];
+  let chunk = "";
+  for (const ch of value) {
+    // 45 bytes of UTF-8 → 60 base64 chars, + 12 for "=?UTF-8?B?" and "?=" = 72.
+    if (chunk && Buffer.byteLength(chunk + ch, "utf8") > 45) { words.push(chunk); chunk = ""; }
+    chunk += ch;
+  }
+  if (chunk) words.push(chunk);
+  return words.map(w => `=?UTF-8?B?${Buffer.from(w, "utf8").toString("base64")}?=`).join("\r\n ");
+}
+
 export function buildMime(i: SendInput): string {
   const nl = "\r\n";
   const headers = [
     `From: ${i.from}`,
     `To: ${i.to}`,
-    `Subject: ${i.subject}`,
+    `Subject: ${encodeHeader(i.subject)}`,
     "MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',
   ];
