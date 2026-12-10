@@ -1412,8 +1412,14 @@ export function TaskCommandCenter({ projects, onProjectsChange, initialTab, case
 
   const sessionName = session?.user?.name ?? "";
 
-  const allRows: TaskRow[] = visibleProjects.flatMap(p =>
-    p.tasks
+  // Leaf tasks only: a task that has subtasks is a container, and the work is
+  // in its children (super parent → parent → child shows only the child).
+  // Measured against the project's FULL task list, so a parent stays hidden
+  // even when its children are filtered out of view (done, other assignee…).
+  const allRows: TaskRow[] = visibleProjects.flatMap(p => {
+    const hasChildren = new Set(p.tasks.map(t => t.parent).filter((id): id is string => !!id));
+    return p.tasks
+      .filter(t => !hasChildren.has(t.id))
       .filter(t => !selectedResource || t.assignees.some(a => a.username === selectedResource))
       // Case-insensitive: the same status is spelled differently across lists
       // ("In Review" / "in review"), and an exact match would silently split one
@@ -1428,8 +1434,8 @@ export function TaskCommandCenter({ projects, onProjectsChange, initialTab, case
         if (scheduleFilter === "unscheduled") return !scheduledMap.has(t.id);
         return true;
       })
-      .map(t => ({ task: t, project: p }))
-  );
+      .map(t => ({ task: t, project: p }));
+  });
 
   const openCases = useMemo(() => cases.filter(isOpenCase), [cases]);
 
