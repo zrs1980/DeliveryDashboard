@@ -78,6 +78,9 @@ export async function GET(req: NextRequest) {
     };
 
     // Fetch timebill entries for PTO/Sick projects
+    // Actual time only (timetype A). NetSuite also stores resource allocations on
+    // these projects as timebill rows (B = allocated, P = planned) — e.g. a 20%
+    // allocation shows up as 1.6h a day — which are not leave anyone has taken.
     const PTO_ENTITY_IDS  = ["117", "373"];
     const SICK_ENTITY_IDS = ["118", "371"];
     const allEntityIds    = [...PTO_ENTITY_IDS, ...SICK_ENTITY_IDS];
@@ -109,6 +112,7 @@ export async function GET(req: NextRequest) {
       FROM timebill tb
       WHERE tb.employee = ${nsId}
         AND tb.customer IN (${allProjectIds.join(",")})
+        AND tb.timetype = 'A'
         AND tb.trandate >= TO_DATE('${periodStart}', 'YYYY-MM-DD')
       ORDER BY tb.trandate DESC
     `);

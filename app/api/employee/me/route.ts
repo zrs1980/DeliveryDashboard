@@ -168,7 +168,9 @@ export async function GET() {
 
     const allProjectIds = Object.keys(projectNameMap).map(Number);
 
-    // Step 4: fetch timebill entries for this employee on PTO/Sick projects from period start
+    // Step 4: fetch timebill entries for this employee on PTO/Sick projects from period start.
+    // Actual time only (timetype A): allocations on these projects are stored as
+    // timebill rows too (B/P), e.g. 1.6h a day for a 20% allocation — not leave taken.
     const timebillRows = await runSuiteQL<{
       id: string; trandate: string; customer: string; hours: string; memo: string;
     }>(`
@@ -176,6 +178,7 @@ export async function GET() {
       FROM timebill tb
       WHERE tb.employee = ${matchedId}
         AND tb.customer IN (${allProjectIds.join(",")})
+        AND tb.timetype = 'A'
         AND tb.trandate >= TO_DATE('${periodStart}', 'YYYY-MM-DD')
       ORDER BY tb.trandate DESC
     `);
