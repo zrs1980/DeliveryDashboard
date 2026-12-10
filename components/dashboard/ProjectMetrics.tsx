@@ -98,6 +98,8 @@ interface MetricsData {
   plannedError?: string | null;
   /** Billable hours per project logged after `to` (to today) — 0/absent when `to` is today. */
   billableAfter?: Record<string, number>;
+  /** Billable actual hours per project per day ("YYYY-MM-DD") in the period. */
+  billableByDay?: { projectId: number; day: string; billable: number }[];
   error?:       string;
 }
 const EMPTY: MetricsData = { rows: [], employees: {}, pending: [], planned: [] };
@@ -180,6 +182,7 @@ export function ProjectMetrics({ projects, phases = [] }: {
   const [sortAsc, setSortAsc] = useState(true);
   const [phaseProject, setPhaseProject] = useState<number | null>(null);
   const [trendProject, setTrendProject] = useState<number | null>(null);
+  const [trendGrain, setTrendGrain]     = useState<"week" | "month" | "quarter">("month");
 
   // Custom range: defaults to the start of the month 2 months back → today.
   const [customFrom, setCustomFrom] = useState(() => { const d = new Date(); return isoDay(new Date(d.getFullYear(), d.getMonth() - 2, 1)); });
@@ -363,9 +366,7 @@ export function ProjectMetrics({ projects, phases = [] }: {
   }));
   const delivChart = dueChart(allLive.filter(t => !isMilestone(t)));
 
-  // ── Progress vs budget, month by month (one project) ───────────────────────
-  // Rebuilt backwards from today's figures, as at each month end (today for the
-  // current month), so the last point always equals Work done / Budget used.
+  // ── Progress vs budget, by week / month / quarter (one project) ────────────
   //  - Budget used: billable hours to date minus those logged after that month,
   //    over budget hours — as the Budget used column.
   //  - Progress: tasks finished by then ÷ tasks created by then, finished as
@@ -374,27 +375,59 @@ export function ProjectMetrics({ projects, phases = [] }: {
     .filter(p => p.budget_hours > 0 && (p.tasks ?? []).length > 0)
     .sort((a, b) => a.label.localeCompare(b.label));
   const trendP = trendProjects.find(p => p.id === trendProject) ?? trendProjects[0] ?? null;
+  // Points: one per week / month / quarter that has started by the period's end,
+  // each as at that bucket's last day (or the period's end, if sooner). Only the
+  // end matters — a point is a snapshot, so a bucket starting before the period
+  // is fine.
+  const trendBuckets = (() => {
+    const out: { label: string; endDay: number }[] = [];
+    const push = (label: string, lastDay: number) => out.push({ label, endDay: Math.min(lastDay, endMs) });
+    if (trendGrain === "week") {
+      const d = new Date(fromMs); d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - ((d.getDay() + 6) % 7));            // Monday
+      while (d.getTime() <= endMs) {
+        const last = new Date(d); last.setDate(d.getDate() + 6);
+        push(d.toLocaleDateString("en-US", { month: "short", day: "numeric" }), last.getTime());
+        d.setDate(d.getDate() + 7);
+      }
+    } else if (trendGrain === "quarter") {
+      const s = new Date(fromMs);
+      const d = new Date(s.getFullYear(), Math.floor(s.getMonth() / 3) * 3, 1);
+      while (d.getTime() <= endMs) {
+        const last = new Date(d.getFullYear(), d.getMonth() + 3, 0);
+        push(`Q${Math.floor(d.getMonth() / 3) + 1} ${String(d.getFullYear()).slice(2)}`, last.getTime());
+        d.setMonth(d.getMonth() + 3);
+      }
+    } else {
+      for (const m of months) {
+        const [y, mo] = m.split("-").map(Number);
+        if (new Date(y, mo - 1, 1).getTime() > endMs) continue;
+        push(monthLabel(m), new Date(y, mo, 0).getTime());
+      }
+    }
+    return out;
+  })();
+
+  // Rebuilt backwards from today's figures, so the last point always equals
+  // Work done / Budget used.
   const trendChart = (() => {
     if (!trendP) return [];
-    const rows = data.rows.filter(r => r.projectId === trendP.id);
-    const consumedIn = (m: string) => sumBy(rows.filter(r => r.month === m), r => r.billable);
     const budget = trendP.budget_hours;
     const billableToDate = trendP.billableHours ?? 0;
     // Logged after the period's end (a custom range ending before today).
     const afterPeriod = data.billableAfter?.[String(trendP.id)] ?? 0;
+    const days = (data.billableByDay ?? []).filter(r => r.projectId === trendP.id);
     const tasks = trendP.tasks ?? [];
-    // Months that have started by the period's end; each point is as at month
-    // end, or the period's end in its last month.
-    const shown = months.filter(m => { const [y, mo] = m.split("-").map(Number); return new Date(y, mo - 1, 1).getTime() <= endMs; });
-    return shown.map((m, i) => {
-      const [y, mo] = m.split("-").map(Number);
-      const end = Math.min(new Date(y, mo, 1).getTime() - 1, endMs + DAY_MS - 1);
-      const after = sumBy(shown.slice(i + 1), consumedIn) + afterPeriod;
+    return trendBuckets.map(b => {
+      const end    = b.endDay + DAY_MS - 1;
+      const endIso = isoDay(new Date(b.endDay));
+      // Billable hours logged after this point, inside the period and beyond it.
+      const after = sumBy(days.filter(r => r.day > endIso), r => r.billable) + afterPeriod;
       const created  = tasks.filter(t => (msOf(t.date_created) ?? 0) <= end);
       const finished = created.filter(t => isFinishedForProgress(t) && (finishedAt(t) ?? todayMs) <= end);
       const progress = created.length ? Math.round((finished.length / created.length) * 100) : 0;
       const used = budget > 0 ? Math.max(0, Math.round(((billableToDate - after) / budget) * 100)) : 0;
-      return { month: monthLabel(m), progress, used, gap: progress - used };
+      return { month: b.label, progress, used, gap: progress - used };
     });
   })();
 
@@ -662,9 +695,21 @@ export function ProjectMetrics({ projects, phases = [] }: {
               {trendProjects.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
           )}
+          <div style={{ display: "inline-flex", border: `1px solid ${C.border}`, borderRadius: 6, overflow: "hidden" }}>
+            {(["week", "month", "quarter"] as const).map(g => (
+              <button key={g} onClick={() => setTrendGrain(g)} style={{
+                padding: "4px 12px", fontSize: 12, fontFamily: C.font, cursor: "pointer", border: "none",
+                fontWeight: trendGrain === g ? 700 : 500,
+                background: trendGrain === g ? C.blueBg : C.surface,
+                color: trendGrain === g ? C.blue : C.textMid,
+              }}>
+                {g === "week" ? "Week" : g === "month" ? "Month" : "Quarter"}
+              </button>
+            ))}
+          </div>
         </div>
         <div style={{ fontSize: 11, color: C.textSub, marginTop: 2, marginBottom: 8 }}>
-          At each month end · bars = gap (progress − budget used, points): negative/red = burning budget faster than delivering
+          At each {trendGrain} end, over the selected period · bars = gap (progress − budget used, points): negative/red = burning budget faster than delivering
         </div>
         {trendP ? (
           <ResponsiveContainer width="100%" height={280}>
@@ -676,11 +721,11 @@ export function ProjectMetrics({ projects, phases = [] }: {
                 formatter={(v, name) => [name === "Gap" ? `${Number(v) > 0 ? "+" : ""}${v} pts` : `${v}%`, name]} />
               <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} />
               <ReferenceLine y={0} stroke={C.mid} />
-              <Bar dataKey="gap" name="Gap" barSize={18} radius={[3, 3, 0, 0]}>
+              <Bar dataKey="gap" name="Gap" maxBarSize={18} radius={[3, 3, 0, 0]}>
                 {trendChart.map((d, i) => <Cell key={i} fill={d.gap < 0 ? C.redBd : C.greenBd} />)}
               </Bar>
-              <Line dataKey="used"     name="Budget used" stroke={C.blue} strokeWidth={2} dot={{ r: 3 }} />
-              <Line dataKey="progress" name="Progress"    stroke={C.teal} strokeWidth={2} dot={{ r: 3 }} />
+              <Line dataKey="used"     name="Budget used" stroke={C.blue} strokeWidth={2} dot={trendChart.length > 26 ? false : { r: 3 }} />
+              <Line dataKey="progress" name="Progress"    stroke={C.teal} strokeWidth={2} dot={trendChart.length > 26 ? false : { r: 3 }} />
             </ComposedChart>
           </ResponsiveContainer>
         ) : (

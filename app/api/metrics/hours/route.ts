@@ -14,6 +14,8 @@ export const revalidate = 0;
  *  - pending: actual hours per project still pending approval.
  *  - planned: resource-allocation hours per project, consultant and month, up to
  *             `to` — what the plan said would be worked.
+ *  - billableByDay: billable actual hours per project per day, for the progress
+ *             vs budget chart's week / month / quarter views.
  *
  * Aggregated in SuiteQL so a 12-month window stays a few thousand rows rather
  * than every individual entry. pending and planned are read separately so a
@@ -80,7 +82,17 @@ export async function GET(req: NextRequest) {
                  total: number; billable: number; utilized: number; productive: number };
     const byKey = new Map<string, Row>();
     const employees: Record<string, string> = {};
+    // Billable hours per project per day, for the progress vs budget chart's
+    // week / quarter views — months alone can't place a week's end.
+    const billableDay = new Map<string, { projectId: number; day: string; billable: number }>();
     for (const r of raw) {
+      const b = parseFloat(r.billable_hours) || 0;
+      if (b && r.day) {
+        const dk = `${r.project_id}|${r.day}`;
+        const d  = billableDay.get(dk) ?? { projectId: parseInt(r.project_id), day: r.day, billable: 0 };
+        d.billable += b;
+        billableDay.set(dk, d);
+      }
       const month = (r.day ?? "").slice(0, 7);
       const key   = `${r.project_id}|${r.employee_id}|${month}`;
       const row   = byKey.get(key) ?? {
@@ -222,7 +234,10 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ rows: [...byKey.values()], employees, pending, pendingError, planned, plannedError, billableAfter });
+    return NextResponse.json({
+      rows: [...byKey.values()], employees, pending, pendingError, planned, plannedError, billableAfter,
+      billableByDay: [...billableDay.values()],
+    });
   } catch (err) {
     console.error("[/api/metrics/hours]", err);
     return NextResponse.json(
