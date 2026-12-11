@@ -425,7 +425,9 @@ export function deriveStatusReport({
   // The PM-set status from the Projects tab. When none is set, carry last
   // week's report forward (else On Track); statusReason below says so, and the
   // wizard's status dropdown is where it gets confirmed.
-  const statusUnset = project.health === "unset";
+  // The deck has no On Hold status, so a held project is treated like an unset
+  // one: last week's status carries forward and the PM is told to confirm it.
+  const statusUnset = project.health === "unset" || project.health === "hold";
   const overallStatus: OverallStatus =
     project.health === "green"  ? "on_track" :
     project.health === "yellow" ? "at_risk"  :
@@ -595,7 +597,8 @@ export function deriveStatusReport({
   if (project.clientPending.length) reasons.push(`${project.clientPending.length} item${project.clientPending.length > 1 ? "s" : ""} awaiting client`);
 
   const statusReason =
-    (statusUnset ? "Status not set on the Projects tab — confirm before sending. " : "") +
+    (project.health === "hold" ? "Project is On Hold on the Projects tab — confirm the status before sending. "
+      : statusUnset ? "Status not set on the Projects tab — confirm before sending. " : "") +
     (reasons.length
       ? `Watch items: ${reasons.join(", ")}.`
       : "No material schedule or budget variance this week.");

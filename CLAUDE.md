@@ -315,9 +315,9 @@ Map ClickUp statuses to health signals:
 
 ## Project Status — set by hand
 
-The On Track / At Risk / Critical status on the Projects tab is **chosen by the PM**, not computed. It is a dropdown on each row (`HealthSelect` in `components/health/HealthBadge.tsx`) that PATCHes `/api/projects/[id]/status`, which writes the NetSuite project field **`custentity_loop_internal_status`** — a List/Record field on `customlist_project_internal_statuses` with values **On Track · At Risk · Critical · Not set**.
+The On Track / At Risk / Critical status on the Projects tab is **chosen by the PM**, not computed. It is a dropdown on each row (`HealthSelect` in `components/health/HealthBadge.tsx`) that PATCHes `/api/projects/[id]/status`, which writes the NetSuite project field **`custentity_loop_internal_status`** — a List/Record field on `customlist_project_internal_statuses` with values **On Track · At Risk · Critical · On Hold · Not set**. On Hold (`"hold"`) is grey, not RAG — paused is not a health judgement — sorts after On Track, and the weekly report treats it like unset (carries last week forward, asks the PM to confirm).
 
-- `Project.health` is `"green" | "yellow" | "red" | "unset"`. **An empty field or "Not set" = `"unset"`, shown as a grey "Not set"** — never defaulted to green, so nothing looks healthy by accident.
+- `Project.health` is `"green" | "yellow" | "red" | "hold" | "unset"`. **An empty field or "Not set" = `"unset"`, shown as a grey "Not set"** — never defaulted to green, so nothing looks healthy by accident.
 - **List values are matched by NAME, not internal id** (`PROJECT_STATUS_NAMES` in `lib/netsuite.ts`). Renaming a value in NetSuite breaks the mapping; reordering or re-creating it does not.
 - The status is read in its own query (`fetchProjectStatuses`), not in `fetchActiveProjects`, so if the field is missing every project reads "Not set" rather than the Projects tab failing.
 - Not stored in Supabase: the Supabase project is not accessible to the current team.

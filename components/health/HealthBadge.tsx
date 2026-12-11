@@ -11,11 +11,12 @@ const LABELS: Record<ProjectHealth, string> = {
   green:  "On Track",
   yellow: "At Risk",
   red:    "Critical",
+  hold:   "On Hold",
   unset:  "Not set",
 };
 
 const DOTS: Record<ProjectHealth, string> = {
-  green: "🟢", yellow: "🟡", red: "🔴", unset: "⚪",
+  green: "🟢", yellow: "🟡", red: "🔴", hold: "⏸️", unset: "⚪",
 };
 
 /** Colours for a status. "unset" is neutral grey so nothing reads green by accident. */
@@ -24,6 +25,8 @@ export function healthColors(health: ProjectHealth): { color: string; bg: string
     case "green":  return { color: C.green,   bg: C.greenBg,  bd: C.greenBd };
     case "yellow": return { color: C.yellow,  bg: C.yellowBg, bd: C.yellowBd };
     case "red":    return { color: C.red,     bg: C.redBg,    bd: C.redBd };
+    // Paused, not a health judgement: neutral, but darker than "Not set" so the two differ.
+    case "hold":   return { color: C.textMid, bg: C.alt,      bd: C.mid };
     default:       return { color: C.textSub, bg: C.alt,      bd: C.border };
   }
 }
@@ -74,7 +77,7 @@ export function HealthSelect({
       onClick={e => e.stopPropagation()}
       style={{ ...badgeStyle(health, size), cursor: disabled ? "default" : "pointer", fontFamily: C.font, opacity: disabled ? 0.6 : 1 }}
     >
-      {(["green", "yellow", "red", "unset"] as ProjectHealth[]).map(h => (
+      {(["green", "yellow", "red", "hold", "unset"] as ProjectHealth[]).map(h => (
         <option key={h} value={h}>{DOTS[h]} {LABELS[h]}</option>
       ))}
     </select>

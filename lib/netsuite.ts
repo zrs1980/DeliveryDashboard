@@ -407,10 +407,11 @@ export async function fetchActiveProjects(scope: ProjectScope = "delivery") {
 export const PROJECT_STATUS_FIELD = "custentity_loop_internal_status";
 export const PROJECT_STATUS_LIST  = "customlist_project_internal_statuses";
 
-export const PROJECT_STATUS_NAMES: Record<"green" | "yellow" | "red" | "unset", string> = {
+export const PROJECT_STATUS_NAMES: Record<"green" | "yellow" | "red" | "hold" | "unset", string> = {
   green:  "On Track",
   yellow: "At Risk",
   red:    "Critical",
+  hold:   "On Hold",
   unset:  "Not set",
 };
 

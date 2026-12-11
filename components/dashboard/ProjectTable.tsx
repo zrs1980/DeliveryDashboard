@@ -53,9 +53,9 @@ type SortDir = "asc" | "desc";
 
 const hColor = (h: ProjectHealth) => healthColors(h).color;
 
-// Ascending puts Critical first; "Not set" sorts last.
+// Ascending puts Critical first, then On Hold; "Not set" sorts last.
 const healthRank = (h: ProjectHealth) =>
-  h === "red" ? 0 : h === "yellow" ? 1 : h === "green" ? 2 : 3;
+  h === "red" ? 0 : h === "yellow" ? 1 : h === "green" ? 2 : h === "hold" ? 3 : 4;
 
 // Hours Left column: total budget − billable hours logged. Same total as the
 // Billable column (actual + rem = budget_hours), so the two cells reconcile.

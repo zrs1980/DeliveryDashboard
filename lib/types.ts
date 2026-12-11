@@ -61,7 +61,7 @@ export interface CUTask {
 
 // ─── Derived Project (enriched with ClickUp + health) ────────────────────────
 
-export type ProjectHealth = "green" | "yellow" | "red" | "unset";
+export type ProjectHealth = "green" | "yellow" | "red" | "hold" | "unset";
 
 /** What the Support projects tab shows beyond the shared Project fields. */
 export interface SupportFields {
