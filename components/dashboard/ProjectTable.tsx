@@ -15,6 +15,8 @@ import { isOpenCase, caseMatchesProject, casePriorityRank, type TaskCase } from 
 import { supportTier, scopeKey, type CaseScopeResult } from "@/lib/support-scope";
 import { RiskLogModal, ratingStyle } from "@/components/dashboard/RiskLogModal";
 import { riskRating, RATING_RANK, type Risk } from "@/lib/risks";
+import { EscalationLogModal } from "@/components/dashboard/EscalationLogModal";
+import type { Escalation } from "@/lib/escalations";
 
 interface Props {
   projects: Project[];
@@ -636,6 +638,27 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
     return () => { cancelled = true; };
   }, [riskSig]);
 
+  // Escalation log column (delivery only): same shape as the risk log, read from
+  // custentity_loop_escalation_log. The chip shows how many times each project
+  // has taken its escalation path.
+  const [escLog, setEscLog] = useState<{ loading: boolean; error: string | null; byId: Record<string, Escalation[]> }>(
+    { loading: false, error: null, byId: {} });
+  const [escModal, setEscModal] = useState<number | null>(null);
+  useEffect(() => {
+    if (!riskSig) return;
+    let cancelled = false;
+    setEscLog(s => ({ ...s, loading: true, error: null }));
+    fetch(`/api/projects/escalations?projectIds=${riskSig}`)
+      .then(async r => {
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+        return j as { escalations: Record<string, Escalation[]> };
+      })
+      .then(j => { if (!cancelled) setEscLog({ loading: false, error: null, byId: j.escalations ?? {} }); })
+      .catch(e => { if (!cancelled) setEscLog(s => ({ ...s, loading: false, error: e instanceof Error ? e.message : String(e) })); });
+    return () => { cancelled = true; };
+  }, [riskSig]);
+
   /** Open cases on this project that the check judged billable or needing a SOW. */
   const outOfScopeFor = (p: Project) => {
     const tier = supportTier(p.projectType);
@@ -781,7 +804,7 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
   const sorted = sortProjects(projects, phases, sortKey, sortDir, variant, cases);
   // Expansion rows span the whole table. Support: expand, Project, Type,
   // Progress, Hours, Hours Left, Open Cases, Out of Scope, Renewal Date, Notes, Links.
-  const colCount = support ? 11 : 14;
+  const colCount = support ? 11 : 15;
 
   const thProps = { sortKey, sortDir, onSort: handleSort };
 
@@ -852,6 +875,16 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
           onClose={() => setRiskModal(null)}
         />
       )}
+      {escModal !== null && (
+        <EscalationLogModal
+          projectId={escModal}
+          title={projects.find(p => p.id === escModal)?.label ?? `Project ${escModal}`}
+          escalations={escLog.byId[String(escModal)] ?? []}
+          loadError={escLog.error}
+          onEscalationsChange={updated => setEscLog(s => ({ ...s, byId: { ...s.byId, [String(escModal)]: updated } }))}
+          onClose={() => setEscModal(null)}
+        />
+      )}
       {taskModal && (
         <TaskModal
           title={taskModal.title}
@@ -908,6 +941,16 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
                 borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap",
               }}>
                 Risk log
+              </th>
+            )}
+            {!support && (
+              <th style={{
+                padding: "8px 12px", textAlign: "left",
+                fontSize: 11, fontWeight: 700, color: C.textSub,
+                textTransform: "uppercase", letterSpacing: "0.05em",
+                borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap",
+              }}>
+                Escalation log
               </th>
             )}
             <SortTh col="notes" {...thProps}>Notes</SortTh>
@@ -1480,6 +1523,32 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
                         >
                           ⚠ {riskLog.loading && !riskLog.byId[String(p.id)] ? "…"
                             : openRisks.length > 0 ? `${openRisks.length} open` : "Risks"}
+                        </button>
+                      );
+                    })()}
+                  </td>}
+
+                  {/* Escalation log — the chip counts how many times the escalation path was taken */}
+                  {!support && <td style={cellStyle({ whiteSpace: "nowrap" })}>
+                    {(() => {
+                      const list = escLog.byId[String(p.id)];
+                      const n = list?.length ?? 0;
+                      const pending = (list ?? []).filter(e => !e.outcome).length;
+                      return (
+                        <button
+                          onClick={() => setEscModal(p.id)}
+                          title={n > 0
+                            ? `Escalated ${n} time${n !== 1 ? "s" : ""}${pending ? `, ${pending} without an outcome yet` : ""}`
+                            : "Open the escalation log"}
+                          style={{
+                            fontSize: 11, fontWeight: 600, padding: "3px 9px", borderRadius: 5,
+                            cursor: "pointer", fontFamily: C.font,
+                            background: n > 0 ? C.purpleBg : C.alt,
+                            color: n > 0 ? C.purple : C.textSub,
+                            border: `1px solid ${n > 0 ? C.purpleBd : C.border}`,
+                          }}
+                        >
+                          ⇪ {escLog.loading && !list ? "…" : n > 0 ? `${n}×` : "Log"}
                         </button>
                       );
                     })()}
