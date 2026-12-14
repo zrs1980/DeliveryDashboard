@@ -618,6 +618,16 @@ export function isDone(task: CUTask): boolean {
 }
 
 /**
+ * A cancelled task. Deliberately NOT part of isDone: a cancelled task is not an
+ * accomplishment. The Tasks tab hides it like a done task, behind its own
+ * "Show Cancelled" box.
+ */
+export function isCancelled(task: CUTask): boolean {
+  const st = task.status.status.trim().toLowerCase();
+  return st === "cancelled" || st === "canceled";
+}
+
+/**
  * Local midnight this morning — the line between "overdue" and "due today".
  *
  * Overdue is a comparison of DATES, never of instants. ClickUp stores a due date

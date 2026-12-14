@@ -4,7 +4,7 @@ import { useSession } from "next-auth/react";
 import { C, STATUS_STYLES } from "@/lib/constants";
 import { LinkBtn } from "@/components/ui/LinkBtn";
 import { NotesPanel } from "@/components/dashboard/NotesPanel";
-import { isBlocked, isClientPending, isMilestone, isDone, taskBucket, startOfToday, deriveTaskRollup, type CUStatus } from "@/lib/clickup";
+import { isBlocked, isClientPending, isMilestone, isDone, isCancelled, taskBucket, startOfToday, deriveTaskRollup, type CUStatus } from "@/lib/clickup";
 import { PostToSlackModal } from "@/components/dashboard/PostToSlackModal";
 import { DeliverablesReportModal } from "@/components/dashboard/DeliverablesReportModal";
 import { CreateTaskModal } from "@/components/dashboard/CreateTaskModal";
@@ -97,9 +97,13 @@ function timelineBucket(task: CUTask) {
   return taskBucket(task);
 }
 
-/** Done tasks are hidden on every sub-tab unless the "Show Done" box is ticked. */
-function filterForTab(rows: TaskRow[], tabId: TabId, showDone: boolean): TaskRow[] {
-  const shown = (task: CUTask) => showDone || !isDone(task);
+/**
+ * Done tasks are hidden on every sub-tab unless the "Show Done" box is ticked,
+ * and cancelled tasks unless "Show Cancelled" is.
+ */
+function filterForTab(rows: TaskRow[], tabId: TabId, showDone: boolean, showCancelled: boolean): TaskRow[] {
+  const shown = (task: CUTask) =>
+    (showDone || !isDone(task)) && (showCancelled || !isCancelled(task));
   switch (tabId) {
     case "overdue":
       return rows.filter(({ task }) => timelineBucket(task) === "overdue" && shown(task));
@@ -1187,6 +1191,7 @@ export function TaskCommandCenter({ projects, onProjectsChange, initialTab, case
   const [selectedResource, setSelectedResource] = useState<string>("");
   const [selectedStatus, setSelectedStatus]   = useState<string>("");
   const [showDone, setShowDone]               = useState(false);
+  const [showCancelled, setShowCancelled]     = useState(false);
   // "" = all, "none" = no priority set, otherwise ClickUp's orderindex "1"–"4".
   const [selectedPriority, setSelectedPriority] = useState<string>("");
   // Cases have their own status/priority vocabularies, so the Status and Priority
@@ -1489,8 +1494,8 @@ export function TaskCommandCenter({ projects, onProjectsChange, initialTab, case
     const seen = new Map<string, string>();
     for (const p of projects) {
       for (const t of p.tasks) {
-        // Done tasks are shown via the "Show Done" box, not this filter.
-        if (isDone(t)) continue;
+        // Done and cancelled tasks are shown via their own boxes, not this filter.
+        if (isDone(t) || isCancelled(t)) continue;
         const key = t.status.status.toLowerCase();
         if (key && !seen.has(key)) seen.set(key, t.status.status);
       }
@@ -1502,17 +1507,17 @@ export function TaskCommandCenter({ projects, onProjectsChange, initialTab, case
 
   // Precompute counts for each tab
   const tabCounts: Record<TabId, number> = {
-    overdue:    filterForTab(allRows, "overdue", showDone).length,
-    this_week:  filterForTab(allRows, "this_week", showDone).length,
-    next_week:  filterForTab(allRows, "next_week", showDone).length,
-    upcoming:   filterForTab(allRows, "upcoming", showDone).length,
-    milestones: filterForTab(allRows, "milestones", showDone).length,
-    blocked:    filterForTab(allRows, "blocked", showDone).length,
-    client:     filterForTab(allRows, "client", showDone).length,
+    overdue:    filterForTab(allRows, "overdue", showDone, showCancelled).length,
+    this_week:  filterForTab(allRows, "this_week", showDone, showCancelled).length,
+    next_week:  filterForTab(allRows, "next_week", showDone, showCancelled).length,
+    upcoming:   filterForTab(allRows, "upcoming", showDone, showCancelled).length,
+    milestones: filterForTab(allRows, "milestones", showDone, showCancelled).length,
+    blocked:    filterForTab(allRows, "blocked", showDone, showCancelled).length,
+    client:     filterForTab(allRows, "client", showDone, showCancelled).length,
     cases:      caseRows.length,
   };
 
-  const activeRows = filterForTab(allRows, tab, showDone);
+  const activeRows = filterForTab(allRows, tab, showDone, showCancelled);
 
   const totalDone = allRows.filter(({ task }) => isDone(task)).length;
 
@@ -1640,6 +1645,16 @@ export function TaskCommandCenter({ projects, onProjectsChange, initialTab, case
             style={{ cursor: "pointer" }}
           />
           Show Done
+        </label>}
+
+        {!onCasesTab && <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: C.textMid, cursor: "pointer", userSelect: "none" }}>
+          <input
+            type="checkbox"
+            checked={showCancelled}
+            onChange={e => setShowCancelled(e.target.checked)}
+            style={{ cursor: "pointer" }}
+          />
+          Show Cancelled
         </label>}
 
         <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10 }}>
