@@ -17,6 +17,8 @@ import { RiskLogModal, ratingStyle } from "@/components/dashboard/RiskLogModal";
 import { riskRating, RATING_RANK, type Risk } from "@/lib/risks";
 import { EscalationLogModal } from "@/components/dashboard/EscalationLogModal";
 import type { Escalation } from "@/lib/escalations";
+import { OpportunityLogModal } from "@/components/dashboard/OpportunityLogModal";
+import type { Opportunity } from "@/lib/opportunities";
 
 interface Props {
   projects: Project[];
@@ -659,6 +661,27 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
     return () => { cancelled = true; };
   }, [riskSig]);
 
+  // Opportunities Log column (both variants, so not keyed on riskSig): read from
+  // custentity_loop_opportunity_log, same shape as the logs above.
+  const [oppLog, setOppLog] = useState<{ loading: boolean; error: string | null; byId: Record<string, Opportunity[]> }>(
+    { loading: false, error: null, byId: {} });
+  const [oppModal, setOppModal] = useState<number | null>(null);
+  const oppSig = projects.map(p => p.id).sort((a, b) => a - b).join(",");
+  useEffect(() => {
+    if (!oppSig) return;
+    let cancelled = false;
+    setOppLog(s => ({ ...s, loading: true, error: null }));
+    fetch(`/api/projects/opportunities?projectIds=${oppSig}`)
+      .then(async r => {
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+        return j as { opportunities: Record<string, Opportunity[]> };
+      })
+      .then(j => { if (!cancelled) setOppLog({ loading: false, error: null, byId: j.opportunities ?? {} }); })
+      .catch(e => { if (!cancelled) setOppLog(s => ({ ...s, loading: false, error: e instanceof Error ? e.message : String(e) })); });
+    return () => { cancelled = true; };
+  }, [oppSig]);
+
   /** Open cases on this project that the check judged billable or needing a SOW. */
   const outOfScopeFor = (p: Project) => {
     const tier = supportTier(p.projectType);
@@ -803,8 +826,9 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
 
   const sorted = sortProjects(projects, phases, sortKey, sortDir, variant, cases);
   // Expansion rows span the whole table. Support: expand, Project, Type,
-  // Progress, Hours, Hours Left, Open Cases, Out of Scope, Renewal Date, Notes, Links.
-  const colCount = support ? 11 : 15;
+  // Progress, Hours, Hours Left, Open Cases, Out of Scope, Renewal Date,
+  // Opportunities Log, Notes, Links.
+  const colCount = support ? 12 : 16;
 
   const thProps = { sortKey, sortDir, onSort: handleSort };
 
@@ -885,6 +909,16 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
           onClose={() => setEscModal(null)}
         />
       )}
+      {oppModal !== null && (
+        <OpportunityLogModal
+          projectId={oppModal}
+          title={projects.find(p => p.id === oppModal)?.label ?? `Project ${oppModal}`}
+          opportunities={oppLog.byId[String(oppModal)] ?? []}
+          loadError={oppLog.error}
+          onOpportunitiesChange={updated => setOppLog(s => ({ ...s, byId: { ...s.byId, [String(oppModal)]: updated } }))}
+          onClose={() => setOppModal(null)}
+        />
+      )}
       {taskModal && (
         <TaskModal
           title={taskModal.title}
@@ -953,6 +987,14 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
                 Escalation log
               </th>
             )}
+            <th style={{
+              padding: "8px 12px", textAlign: "left",
+              fontSize: 11, fontWeight: 700, color: C.textSub,
+              textTransform: "uppercase", letterSpacing: "0.05em",
+              borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap",
+            }}>
+              Opportunities Log
+            </th>
             <SortTh col="notes" {...thProps}>Notes</SortTh>
             {/* Links — no sort */}
             <th style={{
@@ -1553,6 +1595,29 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
                       );
                     })()}
                   </td>}
+
+                  {/* Opportunities Log — both variants; the chip counts what's been submitted */}
+                  <td style={cellStyle({ whiteSpace: "nowrap" })}>
+                    {(() => {
+                      const list = oppLog.byId[String(p.id)];
+                      const n = list?.length ?? 0;
+                      return (
+                        <button
+                          onClick={() => setOppModal(p.id)}
+                          title={n > 0 ? `${n} opportunit${n !== 1 ? "ies" : "y"} logged` : "Open the opportunities log"}
+                          style={{
+                            fontSize: 11, fontWeight: 600, padding: "3px 9px", borderRadius: 5,
+                            cursor: "pointer", fontFamily: C.font,
+                            background: n > 0 ? C.blueBg : C.alt,
+                            color: n > 0 ? C.blue : C.textSub,
+                            border: `1px solid ${n > 0 ? C.blueBd : C.border}`,
+                          }}
+                        >
+                          💡 {oppLog.loading && !list ? "…" : n > 0 ? n : "Log"}
+                        </button>
+                      );
+                    })()}
+                  </td>
 
                   {/* Notes */}
                   <td style={cellStyle({ whiteSpace: "nowrap" })}>
