@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { C } from "@/lib/constants";
 import { useStaff } from "@/lib/use-staff";
-import { OPPORTUNITY_STATUSES, type Opportunity, type OpportunityStatus } from "@/lib/opportunities";
+import { OPPORTUNITY_STATUSES, SR_CREATED_STATUS, type Opportunity, type OpportunityStatus } from "@/lib/opportunities";
 
 interface Props {
   projectId: number;
@@ -28,8 +28,16 @@ const fmtDay = (iso: string) => {
 };
 
 const blankDraft = (submittedBy: string): Opportunity => ({
-  num: 0, date: todayIso(), submittedBy, opportunity: "", value: "", solution: "", status: OPPORTUNITY_STATUSES[0],
+  num: 0, date: todayIso(), submittedBy, opportunity: "", value: "", solution: "", status: OPPORTUNITY_STATUSES[0], noodleSr: "",
 });
+
+// Not RAG: these are workflow steps, not health.
+const STATUS_CHIP: Record<OpportunityStatus, { color: string; bg: string; bd: string }> = {
+  "To review":             { color: C.blue,    bg: C.blueBg,   bd: C.blueBd },
+  "Approved (SR pending)": { color: C.purple,  bg: C.purpleBg, bd: C.purpleBd },
+  "Rejected":              { color: C.textMid, bg: C.alt,      bd: C.mid },
+  "SR created in Noodle":  { color: C.teal,    bg: C.tealBg,   bd: C.tealBd },
+};
 
 const label: React.CSSProperties = {
   fontSize: 10, fontWeight: 700, color: C.textSub, textTransform: "uppercase",
@@ -47,6 +55,7 @@ const th: React.CSSProperties = {
 const td: React.CSSProperties = {
   padding: "7px 8px", fontSize: 12, color: C.text, borderBottom: `1px solid ${C.border}`, verticalAlign: "top",
 };
+const inputOff: React.CSSProperties = { ...input, background: C.alt, color: C.textSub, cursor: "not-allowed" };
 const wrap: React.CSSProperties = { whiteSpace: "pre-wrap", wordBreak: "break-word" };
 
 export function OpportunityLogModal({ projectId, title, opportunities, loadError, onOpportunitiesChange, onClose }: Props) {
@@ -179,9 +188,19 @@ export function OpportunityLogModal({ projectId, title, opportunities, loadError
                 </div>
                 <div>
                   <span style={label}>Status</span>
-                  <select value={draft.status} onChange={e => set("status", e.target.value as OpportunityStatus)} style={input}>
+                  <select value={draft.status} onChange={e => set("status", e.target.value as OpportunityStatus)}
+                    disabled={!draft.num} title={draft.num ? undefined : "New opportunities start at To review"}
+                    style={draft.num ? input : inputOff}>
                     {OPPORTUNITY_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                   </select>
+                </div>
+                <div>
+                  <span style={label}># Noodle SR</span>
+                  <input value={draft.status === SR_CREATED_STATUS ? draft.noodleSr : ""} onChange={e => set("noodleSr", e.target.value)}
+                    disabled={draft.status !== SR_CREATED_STATUS}
+                    title={draft.status === SR_CREATED_STATUS ? undefined : `Available once the status is "${SR_CREATED_STATUS}"`}
+                    placeholder={draft.status === SR_CREATED_STATUS ? "SR number" : ""}
+                    style={draft.status === SR_CREATED_STATUS ? input : inputOff} />
                 </div>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 10, marginTop: 10 }}>
@@ -227,12 +246,13 @@ export function OpportunityLogModal({ projectId, title, opportunities, loadError
                   <th style={{ ...th, minWidth: 200 }}>Problem solved / value</th>
                   <th style={{ ...th, minWidth: 200 }}>Potential solution</th>
                   <th style={th}>Status</th>
+                  <th style={th}># Noodle SR</th>
                   <th style={th} />
                 </tr>
               </thead>
               <tbody>
                 {rows.length === 0 ? (
-                  <tr><td colSpan={8} style={{ ...td, color: C.textSub, textAlign: "center", padding: 16 }}>
+                  <tr><td colSpan={9} style={{ ...td, color: C.textSub, textAlign: "center", padding: 16 }}>
                     {loadError ? "The opportunities log couldn't be loaded." : "No opportunities logged on this project."}
                   </td></tr>
                 ) : rows.map(o => (
@@ -246,9 +266,11 @@ export function OpportunityLogModal({ projectId, title, opportunities, loadError
                     <td style={{ ...td, whiteSpace: "nowrap" }}>
                       <span style={{
                         fontSize: 11, fontWeight: 600, padding: "2px 7px", borderRadius: 4,
-                        background: C.blueBg, color: C.blue, border: `1px solid ${C.blueBd}`,
+                        background: STATUS_CHIP[o.status].bg, color: STATUS_CHIP[o.status].color,
+                        border: `1px solid ${STATUS_CHIP[o.status].bd}`,
                       }}>{o.status}</span>
                     </td>
+                    <td style={{ ...td, whiteSpace: "nowrap", fontFamily: C.mono, color: o.noodleSr ? C.text : C.textSub }}>{o.noodleSr || "—"}</td>
                     <td style={{ ...td, whiteSpace: "nowrap" }}>
                       {!draft && (
                         <span style={{ display: "inline-flex", gap: 6 }}>

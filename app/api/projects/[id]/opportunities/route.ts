@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { patchRecord, runSuiteQLAll } from "@/lib/netsuite";
-import { OPPORTUNITY_FIELD, cleanOpportunity, parseOpportunities, type Opportunity } from "@/lib/opportunities";
+import { OPPORTUNITY_FIELD, OPPORTUNITY_STATUSES, cleanOpportunity, parseOpportunities, type Opportunity } from "@/lib/opportunities";
 
 /** The project's current log, re-read from NetSuite; null when the project doesn't exist. */
 async function readLog(projectId: number): Promise<Opportunity[] | null> {
@@ -60,6 +60,9 @@ export async function POST(
     } else {
       // Numbers are never reused, so #3 keeps meaning the same opportunity.
       opp.num = current.reduce((m, e) => Math.max(m, e.num), 0) + 1;
+      // A new opportunity always starts at To review, whatever the browser sent.
+      opp.status = OPPORTUNITY_STATUSES[0];
+      opp.noodleSr = "";
       opportunities = [...current, opp];
     }
 

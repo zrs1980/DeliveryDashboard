@@ -16,9 +16,14 @@
 
 export const OPPORTUNITY_FIELD = "custentity_loop_opportunity_log";
 
-/** First entry is the default for a new opportunity. Add further statuses here. */
-export const OPPORTUNITY_STATUSES = ["To review"] as const;
+/** Every new opportunity starts at the first entry; the rest are set by editing it. */
+export const OPPORTUNITY_STATUSES = [
+  "To review", "Approved (SR pending)", "Rejected", "SR created in Noodle",
+] as const;
 export type OpportunityStatus = (typeof OPPORTUNITY_STATUSES)[number];
+
+/** The only status that carries a Noodle SR number. */
+export const SR_CREATED_STATUS: OpportunityStatus = "SR created in Noodle";
 
 export interface Opportunity {
   /** The opportunity's # — 1, 2, 3… per project, never reused. */
@@ -34,6 +39,8 @@ export interface Opportunity {
   /** What should we do? */
   solution:    string;
   status:      OpportunityStatus;
+  /** Noodle service request number; empty unless status is SR_CREATED_STATUS. */
+  noodleSr:    string;
 }
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -50,6 +57,7 @@ export function cleanOpportunity(v: unknown): Opportunity | null {
   const r = v as Record<string, unknown>;
   const opportunity = text(r.opportunity, 2000);
   if (!opportunity) return null;
+  const status = OPPORTUNITY_STATUSES.find(s => s === r.status) ?? OPPORTUNITY_STATUSES[0];
   return {
     num:         typeof r.num === "number" && Number.isInteger(r.num) && r.num > 0 ? r.num : 0,
     date:        day(r.date),
@@ -57,7 +65,8 @@ export function cleanOpportunity(v: unknown): Opportunity | null {
     opportunity,
     value:       text(r.value, 2000),
     solution:    text(r.solution, 2000),
-    status:      OPPORTUNITY_STATUSES.find(s => s === r.status) ?? OPPORTUNITY_STATUSES[0],
+    status,
+    noodleSr:    status === SR_CREATED_STATUS ? text(r.noodleSr, 100) : "",
   };
 }
 
