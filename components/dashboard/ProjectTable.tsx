@@ -92,6 +92,13 @@ const openCasesFor = (p: Project, cases: TaskCase[]) =>
     .sort((a, b) => (casePriorityRank(a.priority) ?? 9) - (casePriorityRank(b.priority) ?? 9)
       || Number(b.caseNumber) - Number(a.caseNumber));
 
+/** Open cases on this project whose Authorized contact box is unticked. */
+const unauthorizedCasesFor = (p: Project, cases: TaskCase[]) =>
+  openCasesFor(p, cases).filter(c => c.authorizedContact === false);
+
+/** Whether the Authorized contact flag was read at all (false when the field is missing). */
+const authorizedKnown = (cases: TaskCase[]) => cases.some(c => c.authorizedContact != null);
+
 const NS_CASE_URL = (id: string) =>
   `https://3550424.app.netsuite.com/app/crm/support/supportcase.nl?id=${id}&whence=`;
 
@@ -579,7 +586,7 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
   const [kickoffSaving, setKickoffSaving]   = useState<number | null>(null);
   // Open Cases list for one project, positioned fixed beside its button (the
   // table wrapper scrolls horizontally, so an absolute pop-over would clip).
-  const [casesPop, setCasesPop] = useState<{ projectId: number; top: number; left: number; kind: "open" | "scope" } | null>(null);
+  const [casesPop, setCasesPop] = useState<{ projectId: number; top: number; left: number; kind: "open" | "scope" | "unauth" } | null>(null);
 
   // Out of Scope column: open cases on support projects, each checked by Claude
   // against its project's agreement (/api/support/case-scope). Keyed case|tier.
@@ -826,9 +833,9 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
 
   const sorted = sortProjects(projects, phases, sortKey, sortDir, variant, cases);
   // Expansion rows span the whole table. Support: expand, Project, Type,
-  // Progress, Hours, Hours Left, Open Cases, Out of Scope, Renewal Date,
-  // Opportunities Log, Notes, Links.
-  const colCount = support ? 12 : 16;
+  // Progress, Hours, Hours Left, Open Cases, Out of Scope, Non-authorized cases,
+  // Renewal Date, Opportunities Log, Notes, Links.
+  const colCount = support ? 13 : 16;
 
   const thProps = { sortKey, sortDir, onSort: handleSort };
 
@@ -836,6 +843,8 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
   const popCases   = popProject
     ? casesPop!.kind === "scope"
       ? outOfScopeFor(popProject)
+      : casesPop!.kind === "unauth"
+      ? unauthorizedCasesFor(popProject, cases).map(c => ({ c, r: undefined as CaseScopeResult | undefined }))
       : openCasesFor(popProject, cases).map(c => ({ c, r: undefined as CaseScopeResult | undefined }))
     : [];
 
@@ -852,7 +861,7 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
             boxShadow: C.shMd, padding: "10px 12px", fontFamily: C.font,
           }}>
             <div style={{ fontSize: 10, fontWeight: 700, color: C.textSub, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>
-              {casesPop.kind === "scope" ? "Out of scope" : "Open cases"} · {popProject.client}
+              {casesPop.kind === "scope" ? "Out of scope" : casesPop.kind === "unauth" ? "Non-authorized cases" : "Open cases"} · {popProject.client}
             </div>
             {popCases.map(({ c, r }) => (
               <a
@@ -964,6 +973,19 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
                 }}
               >
                 Out of Scope
+              </th>
+            )}
+            {support && (
+              <th
+                title="Open cases whose Authorized contact box (custevent_authorized_contact) is not ticked in NetSuite"
+                style={{
+                  padding: "8px 12px", textAlign: "left",
+                  fontSize: 11, fontWeight: 700, color: C.textSub,
+                  textTransform: "uppercase", letterSpacing: "0.05em",
+                  borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap",
+                }}
+              >
+                Non-authorized cases
               </th>
             )}
             {support && <SortTh col="renewal" {...thProps}>Renewal Date</SortTh>}
@@ -1331,6 +1353,40 @@ export function ProjectTable({ projects, phases, onProjectsChange, variant = "de
                             }}
                           >
                             ⚠ {out.length} ▾
+                          </button>
+                        );
+                      })()}
+                    </td>
+                  )}
+
+                  {/* Non-authorized cases — support only; open cases not submitted by an authorized contact */}
+                  {support && (
+                    <td style={cellStyle({ whiteSpace: "nowrap" })}>
+                      {(() => {
+                        if (openCasesFor(p, cases).length > 0 && !authorizedKnown(cases)) {
+                          return <span title="The Authorized contact field couldn't be read from NetSuite" style={{ fontSize: 11, color: C.textSub, cursor: "help" }}>?</span>;
+                        }
+                        const n = unauthorizedCasesFor(p, cases).length;
+                        if (n === 0) return <span style={{ fontSize: 12, color: C.textSub }}>0</span>;
+                        return (
+                          <button
+                            onClick={e => {
+                              const r = e.currentTarget.getBoundingClientRect();
+                              setCasesPop(casesPop?.projectId === p.id && casesPop.kind === "unauth" ? null : {
+                                projectId: p.id,
+                                top:  r.bottom + 4,
+                                left: Math.min(r.left, window.innerWidth - 396),
+                                kind: "unauth",
+                              });
+                            }}
+                            title="Show cases not submitted by an authorized contact"
+                            style={{
+                              fontSize: 12, fontWeight: 700, fontFamily: C.mono,
+                              padding: "2px 9px", borderRadius: 5, cursor: "pointer",
+                              background: C.yellowBg, color: C.yellow, border: `1px solid ${C.yellowBd}`,
+                            }}
+                          >
+                            ⚠ {n} ▾
                           </button>
                         );
                       })()}

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { runSuiteQL } from "@/lib/netsuite";
+import { runSuiteQL, runSuiteQLAll } from "@/lib/netsuite";
 import { getStaffRoster, nameFor } from "@/lib/roster";
 import { fetchCustomerProjectIndex } from "@/lib/cs-customers";
 
@@ -69,6 +69,26 @@ export async function GET() {
       // supportcasemessage unavailable — continue without last notes
     }
 
+    // Authorized contact (custevent_authorized_contact, a checkbox on the case):
+    // ticked = submitted by an authorized contact. Read on its own so a missing
+    // field costs the Support list's Non-authorized cases column, not the Cases tab.
+    // Tested = 'T': SuiteQL omits a never-ticked checkbox entirely, and an
+    // unticked box means not authorized — so every case NOT returned here is.
+    let authorizedIds: Set<string> | null = null;
+    let authorizedError: string | null = null;
+    if (rows.length > 0) {
+      try {
+        const auth = await runSuiteQLAll<{ id: string }>(`
+          SELECT id FROM supportcase
+          WHERE id IN (${rows.map(r => r.id).join(", ")}) AND custevent_authorized_contact = 'T'
+        `);
+        authorizedIds = new Set(auth.map(a => String(a.id)));
+      } catch (e) {
+        authorizedError = `Can't read custevent_authorized_contact on the case record: ${e instanceof Error ? e.message : String(e)}`;
+        console.error("[/api/cases] authorized contact", e);
+      }
+    }
+
     // Cases can be assigned to anyone, not only consultants, so this is the full roster.
     const roster = await getStaffRoster();
 
@@ -106,13 +126,15 @@ export async function GET() {
         companyId:    r.company_id != null ? String(r.company_id) : null,
         customerNsId: customerOf(r.company_id),
         assigned,
+        // null when the field couldn't be read — unknown, not "unauthorized".
+        authorizedContact: authorizedIds ? authorizedIds.has(String(r.id)) : null,
         createdDate:  r.createddate,
         lastModified: r.lastmodifieddate,
         lastNote:     lastNoteMap[r.id] || "",
       };
     });
 
-    return NextResponse.json({ cases, updatedAt: new Date().toISOString() });
+    return NextResponse.json({ cases, authorizedError, updatedAt: new Date().toISOString() });
   } catch (err) {
     console.error("[/api/cases]", err);
     return NextResponse.json({

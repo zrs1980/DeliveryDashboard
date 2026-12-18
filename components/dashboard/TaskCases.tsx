@@ -26,6 +26,11 @@ export interface TaskCase {
   /** The customer `companyId` resolves to (itself when it already is one). */
   customerNsId?: string | null;
   assigned:      string;
+  /**
+   * custevent_authorized_contact: true = submitted by an authorized contact.
+   * null/absent when the field couldn't be read — unknown, never "unauthorized".
+   */
+  authorizedContact?: boolean | null;
 }
 
 // ─── Matching helpers ─────────────────────────────────────────────────────────
