@@ -384,24 +384,21 @@ export function IntakeIdeasView() {
                 </div>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10 }}>
+              {draft.status === JIRA_STATUS && (
                 <div>
                   <span style={label}>Jira board link</span>
-                  <input value={draft.status === JIRA_STATUS ? draft.jiraLink : ""} onChange={e => set("jiraLink", e.target.value)}
-                    disabled={draft.status !== JIRA_STATUS} maxLength={300}
-                    title={draft.status === JIRA_STATUS ? undefined : `Available once the status is "${JIRA_STATUS}"`}
-                    placeholder={draft.status === JIRA_STATUS ? "https://…atlassian.net/…" : ""}
-                    style={draft.status === JIRA_STATUS ? input : inputOff} />
+                  <input value={draft.jiraLink} onChange={e => set("jiraLink", e.target.value)} maxLength={300}
+                    placeholder="https://…atlassian.net/…" style={input} />
                 </div>
+              )}
+
+              {draft.status === REJECTED_STATUS && (
                 <div>
-                  <span style={label}>Rejection reason{draft.status === REJECTED_STATUS ? " *" : ""}</span>
-                  <textarea rows={2} value={draft.status === REJECTED_STATUS ? draft.rejection : ""} onChange={e => set("rejection", e.target.value)}
-                    disabled={draft.status !== REJECTED_STATUS}
-                    title={draft.status === REJECTED_STATUS ? undefined : `Available once the status is "${REJECTED_STATUS}"`}
-                    placeholder={draft.status === REJECTED_STATUS ? "Why was the idea rejected?" : ""}
-                    style={{ ...(draft.status === REJECTED_STATUS ? input : inputOff), resize: "vertical" }} />
+                  <span style={label}>Rejection reason *</span>
+                  <textarea rows={2} value={draft.rejection} onChange={e => set("rejection", e.target.value)}
+                    placeholder="Why was the idea rejected?" style={{ ...input, resize: "vertical" }} />
                 </div>
-              </div>
+              )}
 
               <div>
                 <span style={label}>Idea name</span>
