@@ -233,6 +233,32 @@ export function EmployeeView() {
   const [typeFilter, setTypeFilter] = useState<"all" | "pto" | "sick">("all");
   const [showForm, setShowForm]   = useState(false);
   const [reviewReq, setReviewReq] = useState<PTORequest | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [cancelNotice, setCancelNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Cancelling deletes the request (see DELETE /api/pto-requests/[id]) and
+  // emails its details to the supervisor and the PTO approvers.
+  async function cancelRequest(r: PTORequest) {
+    const what = `${r.type === "pto" ? "PTO" : "sick leave"} request for ${fmtDate(r.start_date)} → ${fmtDate(r.end_date)} (${r.hours}h)`;
+    const extra = r.status === "approved" ? "\n\nIt has already been approved — your supervisor will be told it is cancelled." : "";
+    if (!window.confirm(`Cancel your ${what}?${extra}\n\nThe request will be removed and your supervisor notified by email.`)) return;
+    setCancellingId(r.id);
+    setCancelNotice(null);
+    try {
+      const res  = await fetch(`/api/pto-requests/${r.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setRequests(list => list.filter(x => x.id !== r.id));
+      const sentTo = (data.notified ?? []) as string[];
+      setCancelNotice(data.warning
+        ? { ok: false, text: data.warning }
+        : { ok: true, text: `Request cancelled.${sentTo.length ? ` Notified ${sentTo.join(", ")}.` : ""}` });
+    } catch (e) {
+      setCancelNotice({ ok: false, text: e instanceof Error ? e.message : "Failed to cancel the request" });
+    } finally {
+      setCancellingId(null);
+    }
+  }
 
   async function load() {
     setLoading(true); setError(null);
@@ -409,15 +435,25 @@ export function EmployeeView() {
         </div>
       )}
 
-      {/* ── My Requests (non-approver) ─────────────────────────────────────── */}
-      {!isApprover && myRequests.length > 0 && (
+      {/* ── My Requests — everyone, approvers included, so they can cancel their own ── */}
+      {cancelNotice && (
+        <div style={{
+          fontSize: 12.5, borderRadius: 8, padding: "10px 14px", marginBottom: 14,
+          color: cancelNotice.ok ? C.blue : C.red, background: cancelNotice.ok ? C.blueBg : C.redBg,
+          border: `1px solid ${cancelNotice.ok ? C.blueBd : C.redBd}`, display: "flex", gap: 10, alignItems: "center",
+        }}>
+          <span style={{ flex: 1 }}>{cancelNotice.text}</span>
+          <button onClick={() => setCancelNotice(null)} aria-label="Dismiss" style={{ background: "none", border: "none", cursor: "pointer", color: "inherit", fontSize: 16 }}>×</button>
+        </div>
+      )}
+      {myRequests.length > 0 && (
         <div style={{ marginBottom: 28 }}>
           <div style={{ fontWeight: 700, fontSize: 15, color: C.text, marginBottom: 14 }}>My Requests</div>
           <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 12, overflow: "hidden" }}>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr>
-                  {["Type", "Dates", "Hours", "Reason", "Status", "Submitted"].map(h => (
+                  {["Type", "Dates", "Hours", "Reason", "Status", "Submitted", ""].map(h => (
                     <th key={h} style={{ padding: "10px 16px", textAlign: "left", fontSize: 11, fontWeight: 700, color: C.textSub, textTransform: "uppercase", letterSpacing: "0.05em", background: C.alt, borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>
                   ))}
                 </tr>
@@ -442,6 +478,21 @@ export function EmployeeView() {
                         {r.reviewer_notes && <div style={{ fontSize: 11, color: C.textSub, marginTop: 3 }}>{r.reviewer_notes}</div>}
                       </td>
                       <td style={{ padding: "10px 16px", fontSize: 11, fontFamily: C.mono, color: C.textSub, whiteSpace: "nowrap" }}>{fmtDate(r.submitted_at)}</td>
+                      <td style={{ padding: "10px 16px", whiteSpace: "nowrap", textAlign: "right" }}>
+                        {r.status !== "rejected" && (
+                          <button
+                            onClick={() => void cancelRequest(r)}
+                            disabled={cancellingId !== null}
+                            style={{
+                              fontSize: 11.5, fontWeight: 600, padding: "4px 12px", borderRadius: 6, fontFamily: C.font,
+                              cursor: cancellingId !== null ? "default" : "pointer", opacity: cancellingId !== null && cancellingId !== r.id ? 0.5 : 1,
+                              background: C.surface, color: C.textMid, border: `1px solid ${C.border}`,
+                            }}
+                          >
+                            {cancellingId === r.id ? "Cancelling…" : "Cancel request"}
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}

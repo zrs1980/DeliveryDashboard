@@ -5,6 +5,7 @@ import { getGoogleCalendarClient } from "@/lib/google-tokens";
 import { google } from "googleapis";
 import { encodeHeader } from "@/lib/gmail-send";
 import { PTO_APPROVER_EMAILS } from "@/lib/constants";
+import { runSuiteQL } from "@/lib/netsuite";
 
 function buildMime(from: string, to: string, subject: string, body: string): string {
   const nl = "\r\n";
@@ -19,15 +20,39 @@ function buildMime(from: string, to: string, subject: string, body: string): str
   ].join(nl);
 }
 
-async function sendEmail(userEmail: string, to: string, subject: string, body: string) {
+/** Sends from the signed-in user's Gmail. Never throws; returns whether it was sent. */
+async function sendEmail(userEmail: string, to: string, subject: string, body: string): Promise<boolean> {
   try {
     const oauth2 = await getGoogleCalendarClient(userEmail);
-    if (!oauth2) return;
+    if (!oauth2) return false;
     const gmail  = google.gmail({ version: "v1", auth: oauth2 });
     const raw    = Buffer.from(buildMime(userEmail, to, subject, body)).toString("base64url");
     await gmail.users.messages.send({ userId: "me", requestBody: { raw } });
-  } catch {
-    // Non-fatal
+    return true;
+  } catch (err) {
+    console.error(`[/api/pto-requests] email to ${to} failed`, err);
+    return false;
+  }
+}
+
+/**
+ * The employee's supervisor's email, from the NetSuite employee record's
+ * Supervisor field. Two plain queries rather than a self-join on `employee`,
+ * which SuiteQL has refused elsewhere. Null when unset or unreadable.
+ */
+async function supervisorEmail(employeeEmail: string): Promise<string | null> {
+  try {
+    const e = employeeEmail.toLowerCase().replace(/'/g, "''");
+    const [me] = await runSuiteQL<{ supervisor: string | null }>(
+      `SELECT supervisor FROM employee WHERE LOWER(email) = '${e}'`,
+    );
+    const supId = parseInt(me?.supervisor ?? "");
+    if (!Number.isFinite(supId)) return null;
+    const [sup] = await runSuiteQL<{ email: string | null }>(`SELECT email FROM employee WHERE id = ${supId}`);
+    return sup?.email?.trim().toLowerCase() || null;
+  } catch (err) {
+    console.error("[/api/pto-requests] supervisor lookup failed", err);
+    return null;
   }
 }
 
@@ -98,4 +123,82 @@ export async function PATCH(
   );
 
   return NextResponse.json({ request: data });
+}
+
+// ─── DELETE /api/pto-requests/[id] — the employee cancels their own request ───
+//
+// ⚠ A CANCEL IS A DELETE. pto_requests.status has a CHECK constraint allowing
+// only pending/approved/rejected, and the Supabase project can't be altered by
+// the current team, so there is no "cancelled" status to set. The row is
+// removed and the cancellation email carries the request's details, so the
+// record of it lives in the supervisor's inbox. An approve/reject link from
+// the original email then lands on "not found — it may have been cancelled".
+//
+// Rejected requests can't be cancelled: there is nothing left to call off.
+
+export async function DELETE(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const session = await auth();
+  const me = session?.user?.email?.toLowerCase();
+  if (!me) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+
+  const { id } = await params;
+  const sb = getSupabaseAdmin();
+
+  const { data: request, error: readErr } = await sb.from("pto_requests").select("*").eq("id", id).maybeSingle();
+  if (readErr) return NextResponse.json({ error: readErr.message }, { status: 500 });
+  if (!request) return NextResponse.json({ error: "This request no longer exists." }, { status: 404 });
+  if (String(request.employee_email).toLowerCase() !== me) {
+    return NextResponse.json({ error: "You can only cancel your own requests." }, { status: 403 });
+  }
+  if (request.status === "rejected") {
+    return NextResponse.json({ error: "A rejected request can't be cancelled." }, { status: 409 });
+  }
+
+  const { error: delErr } = await sb.from("pto_requests").delete().eq("id", id);
+  if (delErr) return NextResponse.json({ error: delErr.message }, { status: 500 });
+  console.log(`[/api/pto-requests/${id}] ${request.status} request cancelled by ${me}`);
+
+  // The supervisor from NetSuite, plus the PTO approvers — they received the
+  // original request with its approve/reject links and need to know it's off.
+  const supervisor = await supervisorEmail(me);
+  const recipients = [...new Set([supervisor, ...PTO_APPROVER_EMAILS].filter((e): e is string => !!e))]
+    .filter(e => e !== me);
+
+  const name      = request.employee_name || request.employee_email;
+  const typeLabel = request.type === "pto" ? "PTO" : "Sick Leave";
+  const wasLabel  = request.status === "approved" ? "Approved" : "Pending approval";
+  const subject   = `Time Off Request Cancelled — ${name} — ${fmtDate(request.start_date)} to ${fmtDate(request.end_date)}`;
+  const body = [
+    `${name} has cancelled a time off request.`,
+    "",
+    `Type:       ${typeLabel}`,
+    `Dates:      ${fmtDate(request.start_date)} → ${fmtDate(request.end_date)}`,
+    `Hours:      ${request.hours}h`,
+    `Reason:     ${request.reason || "Not provided"}`,
+    `Submitted:  ${fmtDate(request.submitted_at)}`,
+    `Status:     ${wasLabel} at the time of cancelling`,
+    ...(request.reviewed_by ? [`Reviewed by: ${request.reviewed_by}`] : []),
+    ...(request.reviewer_notes ? [`Notes:      ${request.reviewer_notes}`] : []),
+    "",
+    request.status === "approved"
+      ? "This request had already been approved. If any of this time was logged in NetSuite, it should be removed."
+      : "No action is needed — the request has been withdrawn and its approve/reject links no longer work.",
+  ].join("\n");
+
+  const sent: string[] = [];
+  for (const to of recipients) {
+    if (await sendEmail(me, to, subject, body)) sent.push(to);
+  }
+  const failed = recipients.filter(r => !sent.includes(r));
+
+  return NextResponse.json({
+    ok: true,
+    notified: sent,
+    warning: failed.length
+      ? `The request was cancelled, but the email to ${failed.join(", ")} could not be sent from your Gmail. Please let them know directly.`
+      : null,
+  });
 }

@@ -54,7 +54,7 @@ export async function GET(
     .single();
 
   if (error || !request) {
-    return page("Request Not Found", "This leave request could not be found.", "warn");
+    return page("Request Not Found", "This leave request could not be found — it may have been cancelled by the employee.", "warn");
   }
 
   if (request.approval_token !== token) {
