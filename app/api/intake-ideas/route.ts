@@ -1,0 +1,134 @@
+import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/auth";
+import { deleteRecord, patchRecord, postRecord, runSuiteQLAll } from "@/lib/netsuite";
+import { IDEA_FIELDS as F, IDEA_RECORD, cleanIdea, priorityOf, type IntakeIdea } from "@/lib/intake-ideas";
+
+export const revalidate = 0;
+
+interface Row {
+  id: string;
+  name: string | null;
+  isinactive?: string;
+  idea_date: string | null;
+  customer_id: string | null;
+  customer_name: string | null;
+  submitted_by: string | null;
+  user_story: string | null;
+  dod: string | null;
+  priority: string | null;
+}
+
+async function readIdeas(id?: number): Promise<IntakeIdea[]> {
+  const rows = await runSuiteQLAll<Row>(`
+    SELECT r.id, r.name, r.isinactive,
+           TO_CHAR(r.${F.date}, 'YYYY-MM-DD') AS idea_date,
+           r.${F.customer}                    AS customer_id,
+           BUILTIN.DF(r.${F.customer})        AS customer_name,
+           r.${F.submittedBy}                 AS submitted_by,
+           r.${F.userStory}                   AS user_story,
+           r.${F.dod}                         AS dod,
+           r.${F.priority}                    AS priority
+    FROM ${IDEA_RECORD} r
+    ${id ? `WHERE r.id = ${id}` : ""}
+    ORDER BY r.id DESC
+  `);
+  return rows
+    // Checkbox gotcha: a never-set isinactive is omitted, so only "T" means inactive.
+    .filter(r => r.isinactive !== "T")
+    .map(r => ({
+      id:           Number(r.id),
+      date:         r.idea_date ?? "",
+      customerId:   r.customer_id ? Number(r.customer_id) : null,
+      customerName: r.customer_name ?? "",
+      submittedBy:  r.submitted_by ?? "",
+      name:         r.name ?? "",
+      userStory:    r.user_story ?? "",
+      dod:          r.dod ?? "",
+      priority:     priorityOf(r.priority),
+    }));
+}
+
+const fail = (where: string, err: unknown) => {
+  console.error(`[/api/intake-ideas ${where}]`, err);
+  const msg = err instanceof Error ? err.message : "Unknown error";
+  return NextResponse.json(
+    {
+      error: /record type|field|column|unknown identifier|invalid|not found|INVALID_SEARCH/i.test(msg)
+        ? `Can't use the NetSuite record ${IDEA_RECORD} — has the custom record type (and its fields) been created? (${msg})`
+        : msg,
+    },
+    { status: 500 },
+  );
+};
+
+/** GET /api/intake-ideas → { ideas } — every active idea, newest first. */
+export async function GET() {
+  const session = await auth();
+  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  try {
+    return NextResponse.json({ ideas: await readIdeas() });
+  } catch (err) {
+    return fail("GET", err);
+  }
+}
+
+/**
+ * POST /api/intake-ideas  { idea }
+ *
+ * Creates the idea (id 0) or updates the custom record with that id, then
+ * returns it as NetSuite now holds it.
+ */
+export async function POST(req: NextRequest) {
+  const session = await auth();
+  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  try {
+    const body = (await req.json()) as { idea?: unknown };
+    const idea = cleanIdea(body.idea);
+    if (!idea) return NextResponse.json({ error: "Give the idea a name." }, { status: 400 });
+    if (!idea.date) idea.date = new Date().toISOString().slice(0, 10);
+
+    const fields: Record<string, unknown> = {
+      name:            idea.name,
+      [F.date]:        idea.date,
+      [F.submittedBy]: idea.submittedBy,
+      [F.userStory]:   idea.userStory,
+      [F.dod]:         idea.dod,
+      [F.priority]:    idea.priority,
+    };
+
+    let id = idea.id;
+    if (id > 0) {
+      // null clears the customer when the idea is switched to internal.
+      fields[F.customer] = idea.customerId ? { id: String(idea.customerId) } : null;
+      await patchRecord(IDEA_RECORD, id, fields);
+    } else {
+      if (idea.customerId) fields[F.customer] = { id: String(idea.customerId) };
+      id = Number(await postRecord(IDEA_RECORD, fields));
+    }
+    console.log(`[/api/intake-ideas] idea ${id} saved by ${session.user.email}`);
+
+    const [saved] = await readIdeas(id);
+    return NextResponse.json({ idea: saved ?? { ...idea, id } });
+  } catch (err) {
+    return fail("POST", err);
+  }
+}
+
+/** DELETE /api/intake-ideas  { id } — removes an idea logged by mistake. */
+export async function DELETE(req: NextRequest) {
+  const session = await auth();
+  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  try {
+    const { id } = (await req.json()) as { id?: unknown };
+    if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) {
+      return NextResponse.json({ error: "Invalid idea id" }, { status: 400 });
+    }
+    await deleteRecord(IDEA_RECORD, id);
+    console.log(`[/api/intake-ideas] idea ${id} deleted by ${session.user.email}`);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return fail("DELETE", err);
+  }
+}

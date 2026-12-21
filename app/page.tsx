@@ -18,6 +18,7 @@ import { CalendarView } from "@/components/dashboard/CalendarView";
 import { MeetingsView } from "@/components/dashboard/MeetingsView";
 import { FirefliesMeetingsView } from "@/components/dashboard/FirefliesMeetingsView";
 import { WikiView } from "@/components/dashboard/WikiView";
+import { IntakeIdeasView } from "@/components/dashboard/IntakeIdeasView";
 import { ServiceRequestsView } from "@/components/dashboard/ServiceRequestsView";
 import { SRDashboardView } from "@/components/dashboard/SRDashboardView";
 import { EmployeeView } from "@/components/dashboard/EmployeeView";
@@ -47,7 +48,7 @@ interface NSCase {
   lastNote?: string;
 }
 
-type Tab = "projects" | "tasks" | "resources" | "delivery-time" | "time" | "mgr-review" | "consultant" | "cases" | "calendar" | "wiki" | "service-requests" | "employee" | "customers" | "utilization" | "projectMgmt" | "mgr-pto" | "meetings" | "fireflies" | "cs" | "crm";
+type Tab = "projects" | "tasks" | "resources" | "delivery-time" | "time" | "mgr-review" | "consultant" | "cases" | "calendar" | "wiki" | "service-requests" | "employee" | "customers" | "utilization" | "projectMgmt" | "mgr-pto" | "meetings" | "fireflies" | "cs" | "crm" | "intake-ideas";
 
 const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   { id: "projects",   label: "Projects",    icon: "📊" },
@@ -60,6 +61,7 @@ const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   // render branch stay, so restoring it is putting this line back:
   //   { id: "consultant",  label: "My Work",         icon: "👤" },
   { id: "cases",      label: "Cases",       icon: "🎫" },
+  { id: "intake-ideas", label: "Intake Ideas", icon: "💡" },
   // "calendar" is hidden from the nav (Nov 2026), not removed — restore with:
   //   { id: "calendar",   label: "Calendar",    icon: "📅" },
   // "meetings" (Zoom) and "utilization" are intentionally absent from the nav.
@@ -533,7 +535,7 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {!hasLoaded && !loading && !error && tab !== "wiki" && tab !== "service-requests" && tab !== "employee" && tab !== "mgr-pto" && (
+        {!hasLoaded && !loading && !error && tab !== "wiki" && tab !== "intake-ideas" && tab !== "service-requests" && tab !== "employee" && tab !== "mgr-pto" && (
           <div style={{ background: "#fff", borderRadius: 16, padding: "64px 24px", textAlign: "center", border: `1px solid ${C.border}`, boxShadow: "0 4px 24px rgba(0,0,0,0.06)" }}>
             <div style={{
               width: 64, height: 64, borderRadius: 16, margin: "0 auto 20px",
@@ -876,6 +878,9 @@ export default function DashboardPage() {
             <AdminUtilizationView />
           </div>
         )}
+
+        {/* Intake Ideas — self-loading from NetSuite, independent of the refresh */}
+        {tab === "intake-ideas" && <IntakeIdeasView />}
 
         {/* Wiki */}
         {tab === "wiki" && (
