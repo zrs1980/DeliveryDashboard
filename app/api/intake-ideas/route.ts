@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { deleteRecord, patchRecord, postRecord, runSuiteQLAll } from "@/lib/netsuite";
-import { IDEA_FIELDS as F, IDEA_RECORD, cleanIdea, priorityOf, type IntakeIdea } from "@/lib/intake-ideas";
+import { IDEA_FIELDS as F, IDEA_RECORD, IDEA_STATUSES, REJECTED_STATUS, cleanIdea, priorityOf, statusFields, type IntakeIdea } from "@/lib/intake-ideas";
 
 export const revalidate = 0;
 
@@ -16,6 +16,9 @@ interface Row {
   user_story: string | null;
   dod: string | null;
   priority: string | null;
+  status: string | null;
+  jira_link: string | null;
+  rejection: string | null;
 }
 
 async function readIdeas(id?: number): Promise<IntakeIdea[]> {
@@ -27,7 +30,10 @@ async function readIdeas(id?: number): Promise<IntakeIdea[]> {
            r.${F.submittedBy}                 AS submitted_by,
            r.${F.userStory}                   AS user_story,
            r.${F.dod}                         AS dod,
-           r.${F.priority}                    AS priority
+           r.${F.priority}                    AS priority,
+           r.${F.status}                      AS status,
+           r.${F.jiraLink}                    AS jira_link,
+           r.${F.rejection}                   AS rejection
     FROM ${IDEA_RECORD} r
     ${id ? `WHERE r.id = ${id}` : ""}
     ORDER BY r.id DESC
@@ -45,6 +51,7 @@ async function readIdeas(id?: number): Promise<IntakeIdea[]> {
       userStory:    r.user_story ?? "",
       dod:          r.dod ?? "",
       priority:     priorityOf(r.priority),
+      ...statusFields(r.status, r.jira_link, r.rejection),
     }));
 }
 
@@ -87,6 +94,11 @@ export async function POST(req: NextRequest) {
     const idea = cleanIdea(body.idea);
     if (!idea) return NextResponse.json({ error: "Give the idea a name." }, { status: 400 });
     if (!idea.date) idea.date = new Date().toISOString().slice(0, 10);
+    // A new idea always starts at To Review, whatever the browser sent.
+    if (!(idea.id > 0)) Object.assign(idea, { status: IDEA_STATUSES[0], jiraLink: "", rejection: "" });
+    if (idea.status === REJECTED_STATUS && !idea.rejection) {
+      return NextResponse.json({ error: "Give the rejection reason." }, { status: 400 });
+    }
 
     const fields: Record<string, unknown> = {
       name:            idea.name,
@@ -95,6 +107,10 @@ export async function POST(req: NextRequest) {
       [F.userStory]:   idea.userStory,
       [F.dod]:         idea.dod,
       [F.priority]:    idea.priority,
+      [F.status]:      idea.status,
+      // Blank clears a link or reason left over from an earlier status.
+      [F.jiraLink]:    idea.jiraLink,
+      [F.rejection]:   idea.rejection,
     };
 
     let id = idea.id;

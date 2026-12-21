@@ -15,6 +15,9 @@
 //                custrecord_loop_idea_user_story  Long Text
 //                custrecord_loop_idea_dod         Long Text
 //                custrecord_loop_idea_priority    Free-Form Text
+//                custrecord_loop_idea_status      Free-Form Text
+//                custrecord_loop_idea_jira_link   Free-Form Text
+//                custrecord_loop_idea_rejection   Long Text
 //
 // Until it exists the tab shows the NetSuite error instead of ideas.
 //
@@ -29,12 +32,28 @@ export const IDEA_FIELDS = {
   userStory:   "custrecord_loop_idea_user_story",
   dod:         "custrecord_loop_idea_dod",
   priority:    "custrecord_loop_idea_priority",
+  status:      "custrecord_loop_idea_status",
+  jiraLink:    "custrecord_loop_idea_jira_link",
+  rejection:   "custrecord_loop_idea_rejection",
 } as const;
 
 /** Highest first. Stored as text, so changing the list needs no NetSuite change. */
 export const IDEA_PRIORITIES = ["High", "Medium", "Low"] as const;
 export type IdeaPriority = (typeof IDEA_PRIORITIES)[number];
 export const DEFAULT_PRIORITY: IdeaPriority = "Medium";
+
+/** Every new idea starts at the first one; the rest are set by editing it. Stored as text. */
+export const IDEA_STATUSES = [
+  "To Review", "In Review", "Approved to include in Jira board", "Added in Jira Board", "Rejected",
+] as const;
+export type IdeaStatus = (typeof IDEA_STATUSES)[number];
+/** The only status that carries a Jira board link. */
+export const JIRA_STATUS: IdeaStatus = "Added in Jira Board";
+/** The only status that carries a rejection reason — and requires one. */
+export const REJECTED_STATUS: IdeaStatus = "Rejected";
+
+export const statusOf = (v: unknown): IdeaStatus =>
+  IDEA_STATUSES.find(s => s.toLowerCase() === String(v ?? "").trim().toLowerCase()) ?? IDEA_STATUSES[0];
 
 export interface IntakeIdea {
   /** NetSuite internal id of the custom record; 0 for a new idea. */
@@ -53,6 +72,11 @@ export interface IntakeIdea {
   /** Definition of done. */
   dod:          string;
   priority:     IdeaPriority;
+  status:       IdeaStatus;
+  /** Empty unless status is JIRA_STATUS. */
+  jiraLink:     string;
+  /** Empty unless status is REJECTED_STATUS. */
+  rejection:    string;
 }
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -84,5 +108,16 @@ export function cleanIdea(v: unknown): IntakeIdea | null {
     userStory:    text(r.userStory, 20000),
     dod:          text(r.dod, 20000),
     priority:     priorityOf(r.priority),
+    ...statusFields(r.status, r.jiraLink, r.rejection),
+  };
+}
+
+/** Status plus the two fields that depend on it, each kept only under its own status. */
+export function statusFields(status: unknown, jiraLink: unknown, rejection: unknown) {
+  const s = statusOf(status);
+  return {
+    status:    s,
+    jiraLink:  s === JIRA_STATUS ? text(jiraLink, 300) : "",
+    rejection: s === REJECTED_STATUS ? text(rejection, 4000) : "",
   };
 }

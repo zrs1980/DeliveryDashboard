@@ -4,7 +4,10 @@ import { useSession } from "next-auth/react";
 import { C } from "@/lib/constants";
 import { useStaff } from "@/lib/use-staff";
 import { customerLabel, useCustomers } from "@/lib/use-customers";
-import { DEFAULT_PRIORITY, IDEA_PRIORITIES, type IdeaPriority, type IntakeIdea } from "@/lib/intake-ideas";
+import {
+  DEFAULT_PRIORITY, IDEA_PRIORITIES, IDEA_STATUSES, JIRA_STATUS, REJECTED_STATUS,
+  type IdeaPriority, type IdeaStatus, type IntakeIdea,
+} from "@/lib/intake-ideas";
 
 const todayIso = () => {
   const d = new Date();
@@ -21,7 +24,20 @@ const fmtDay = (iso: string) => {
 const blankIdea = (submittedBy: string): IntakeIdea => ({
   id: 0, date: todayIso(), customerId: null, customerName: "", submittedBy,
   name: "", userStory: "", dod: "", priority: DEFAULT_PRIORITY,
+  status: IDEA_STATUSES[0], jiraLink: "", rejection: "",
 });
+
+// Not RAG: these are workflow steps, not health.
+const STATUS_CHIP: Record<IdeaStatus, { color: string; bg: string; bd: string }> = {
+  "To Review":                         { color: C.blue,    bg: C.blueBg,   bd: C.blueBd },
+  "In Review":                         { color: C.purple,  bg: C.purpleBg, bd: C.purpleBd },
+  "Approved to include in Jira board": { color: C.orange,  bg: C.orangeBg, bd: C.orangeBd },
+  "Added in Jira Board":               { color: C.teal,    bg: C.tealBg,   bd: C.tealBd },
+  "Rejected":                          { color: C.textMid, bg: C.alt,      bd: C.mid },
+};
+
+/** Only http(s) links are rendered as links; anything else shows as text. */
+const safeHref = (u: string) => (/^https?:\/\//i.test(u) ? u : null);
 
 // Not RAG: priority is a ranking, not health.
 const PRIORITY_CHIP: Record<IdeaPriority, { color: string; bg: string; bd: string }> = {
@@ -42,6 +58,7 @@ const input: React.CSSProperties = {
   width: "100%", boxSizing: "border-box", fontSize: 12.5, fontFamily: C.font, color: C.text,
   padding: "6px 8px", border: `1px solid ${C.border}`, borderRadius: 5, background: C.surface,
 };
+const inputOff: React.CSSProperties = { ...input, background: C.alt, color: C.textSub, cursor: "not-allowed" };
 const th: React.CSSProperties = {
   padding: "8px 10px", textAlign: "left", fontSize: 10, fontWeight: 700, color: C.textSub,
   textTransform: "uppercase", letterSpacing: "0.05em", borderBottom: `1px solid ${C.border}`,
@@ -81,6 +98,7 @@ export function IntakeIdeasView() {
 
   const [q, setQ]               = useState("");
   const [fPriority, setFPriority] = useState("");
+  const [fStatus, setFStatus]   = useState("");
   const [fRaised, setFRaised]   = useState("");
 
   const load = useCallback(async () => {
@@ -115,17 +133,20 @@ export function IntakeIdeasView() {
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return ideas
+      .filter(i => !fStatus || i.status === fStatus)
       .filter(i => !fPriority || i.priority === fPriority)
       .filter(i => !fRaised || nameOf(i) === fRaised)
-      .filter(i => !needle || [i.name, i.userStory, i.dod, i.submittedBy, nameOf(i)].some(s => s.toLowerCase().includes(needle)))
+      .filter(i => !needle || [i.name, i.userStory, i.dod, i.submittedBy, nameOf(i)].some(s => s.toLowerCase().includes(needle))
+        || [i.jiraLink, i.rejection].some(s => s.toLowerCase().includes(needle)))
       .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || b.date.localeCompare(a.date) || b.id - a.id);
-  }, [ideas, q, fPriority, fRaised, nameOf]);
+  }, [ideas, q, fStatus, fPriority, fRaised, nameOf]);
 
   const set = <K extends keyof IntakeIdea>(k: K, v: IntakeIdea[K]) => setDraft(d => (d ? { ...d, [k]: v } : d));
 
   async function save() {
     if (!draft) return;
     if (!draft.name.trim()) { setError("Give the idea a name."); return; }
+    if (draft.status === REJECTED_STATUS && !draft.rejection.trim()) { setError("Give the rejection reason."); return; }
     setSaving(true);
     setError(null);
     try {
@@ -196,6 +217,12 @@ export function IntakeIdeasView() {
         {/* Filters */}
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", padding: "12px 20px", borderBottom: `1px solid ${C.border}` }}>
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search ideas…" style={{ ...input, width: 240 }} />
+          <select value={fStatus} onChange={e => setFStatus(e.target.value)} style={{ ...input, width: 240 }}>
+            <option value="">All statuses</option>
+            {IDEA_STATUSES.map(s => (
+              <option key={s} value={s}>{s} ({ideas.filter(i => i.status === s).length})</option>
+            ))}
+          </select>
           <select value={fPriority} onChange={e => setFPriority(e.target.value)} style={{ ...input, width: 150 }}>
             <option value="">All priorities</option>
             {IDEA_PRIORITIES.map(p => <option key={p} value={p}>{p}</option>)}
@@ -228,6 +255,7 @@ export function IntakeIdeasView() {
                   <th style={th}>Raised by</th>
                   <th style={th}>Submitted by</th>
                   <th style={th}>Priority</th>
+                  <th style={{ ...th, minWidth: 170 }}>Status</th>
                   <th style={{ ...th, minWidth: 260 }}>User story</th>
                   <th style={{ ...th, minWidth: 220 }}>Definition of done</th>
                   <th style={th} />
@@ -235,7 +263,7 @@ export function IntakeIdeasView() {
               </thead>
               <tbody>
                 {rows.length === 0 ? (
-                  <tr><td colSpan={8} style={{ ...td, color: C.textSub, textAlign: "center", padding: 20 }}>
+                  <tr><td colSpan={9} style={{ ...td, color: C.textSub, textAlign: "center", padding: 20 }}>
                     {loading ? "Loading ideas…"
                       : loadError ? "Ideas couldn't be loaded."
                       : ideas.length ? "No ideas match these filters."
@@ -258,6 +286,23 @@ export function IntakeIdeasView() {
                         background: PRIORITY_CHIP[i.priority].bg, color: PRIORITY_CHIP[i.priority].color,
                         border: `1px solid ${PRIORITY_CHIP[i.priority].bd}`,
                       }}>{i.priority}</span>
+                    </td>
+                    <td style={td}>
+                      <span style={{
+                        fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 4, whiteSpace: "nowrap",
+                        background: STATUS_CHIP[i.status].bg, color: STATUS_CHIP[i.status].color,
+                        border: `1px solid ${STATUS_CHIP[i.status].bd}`,
+                      }}>{i.status}</span>
+                      {i.status === JIRA_STATUS && i.jiraLink && (
+                        <div style={{ marginTop: 5, fontSize: 11.5 }}>
+                          {safeHref(i.jiraLink)
+                            ? <a href={safeHref(i.jiraLink)!} target="_blank" rel="noopener noreferrer" style={{ color: C.blue, fontWeight: 600 }}>↗ Jira board</a>
+                            : <span style={{ ...wrap, color: C.textMid }}>{i.jiraLink}</span>}
+                        </div>
+                      )}
+                      {i.status === REJECTED_STATUS && i.rejection && (
+                        <div style={{ marginTop: 5, fontSize: 11.5, color: C.textMid, ...clamp }} title={i.rejection}>{i.rejection}</div>
+                      )}
                     </td>
                     <td style={{ ...td, color: i.userStory ? C.text : C.textSub }}><div style={clamp}>{i.userStory || "—"}</div></td>
                     <td style={{ ...td, color: i.dod ? C.text : C.textSub }}><div style={clamp}>{i.dod || "—"}</div></td>
@@ -328,6 +373,33 @@ export function IntakeIdeasView() {
                   <select value={draft.priority} onChange={e => set("priority", e.target.value as IdeaPriority)} style={input}>
                     {IDEA_PRIORITIES.map(p => <option key={p} value={p}>{p}</option>)}
                   </select>
+                </div>
+                <div>
+                  <span style={label}>Status</span>
+                  <select value={draft.status} onChange={e => set("status", e.target.value as IdeaStatus)}
+                    disabled={!draft.id} title={draft.id ? undefined : "New ideas start at To Review"}
+                    style={draft.id ? input : inputOff}>
+                    {IDEA_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10 }}>
+                <div>
+                  <span style={label}>Jira board link</span>
+                  <input value={draft.status === JIRA_STATUS ? draft.jiraLink : ""} onChange={e => set("jiraLink", e.target.value)}
+                    disabled={draft.status !== JIRA_STATUS} maxLength={300}
+                    title={draft.status === JIRA_STATUS ? undefined : `Available once the status is "${JIRA_STATUS}"`}
+                    placeholder={draft.status === JIRA_STATUS ? "https://…atlassian.net/…" : ""}
+                    style={draft.status === JIRA_STATUS ? input : inputOff} />
+                </div>
+                <div>
+                  <span style={label}>Rejection reason{draft.status === REJECTED_STATUS ? " *" : ""}</span>
+                  <textarea rows={2} value={draft.status === REJECTED_STATUS ? draft.rejection : ""} onChange={e => set("rejection", e.target.value)}
+                    disabled={draft.status !== REJECTED_STATUS}
+                    title={draft.status === REJECTED_STATUS ? undefined : `Available once the status is "${REJECTED_STATUS}"`}
+                    placeholder={draft.status === REJECTED_STATUS ? "Why was the idea rejected?" : ""}
+                    style={{ ...(draft.status === REJECTED_STATUS ? input : inputOff), resize: "vertical" }} />
                 </div>
               </div>
 
