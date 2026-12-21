@@ -285,7 +285,24 @@ export function EmployeeView() {
   const filtered   = typeFilter === "all" ? entries : entries.filter(e => e.type === typeFilter);
   const ptoUsed    = entries.filter(e => e.type === "pto").reduce((s, e) => s + e.hours, 0);
   const sickUsed   = entries.filter(e => e.type === "sick").reduce((s, e) => s + e.hours, 0);
-  const myRequests       = requests.filter(r => r.employee_email === session?.user?.email);
+  // Case-insensitive: the stored address and the session's can differ in capitalisation.
+  const myEmail          = (session?.user?.email ?? "").toLowerCase();
+  const isMine           = (r: PTORequest) => !!myEmail && (r.employee_email ?? "").toLowerCase() === myEmail;
+  const myRequests       = requests.filter(isMine);
+
+  const cancelButton = (r: PTORequest) => r.status === "rejected" || !isMine(r) ? null : (
+    <button
+      onClick={() => void cancelRequest(r)}
+      disabled={cancellingId !== null}
+      style={{
+        fontSize: 11.5, fontWeight: 600, padding: "4px 12px", borderRadius: 6, fontFamily: C.font, whiteSpace: "nowrap",
+        cursor: cancellingId !== null ? "default" : "pointer", opacity: cancellingId !== null && cancellingId !== r.id ? 0.5 : 1,
+        background: C.surface, color: C.textMid, border: `1px solid ${C.border}`,
+      }}
+    >
+      {cancellingId === r.id ? "Cancelling…" : "Cancel request"}
+    </button>
+  );
   const pendingApprovals = isApprover ? requests.filter(r => r.status === "pending") : [];
   const allApprovals     = isApprover ? requests : [];
 
@@ -366,6 +383,16 @@ export function EmployeeView() {
         </div>
       )}
 
+      {cancelNotice && (
+        <div style={{
+          fontSize: 12.5, borderRadius: 8, padding: "10px 14px", marginBottom: 14,
+          color: cancelNotice.ok ? C.blue : C.red, background: cancelNotice.ok ? C.blueBg : C.redBg,
+          border: `1px solid ${cancelNotice.ok ? C.blueBd : C.redBd}`, display: "flex", gap: 10, alignItems: "center",
+        }}>
+          <span style={{ flex: 1 }}>{cancelNotice.text}</span>
+          <button onClick={() => setCancelNotice(null)} aria-label="Dismiss" style={{ background: "none", border: "none", cursor: "pointer", color: "inherit", fontSize: 16 }}>×</button>
+        </div>
+      )}
       {/* ── Approver panel (Zabe only) ─────────────────────────────────────── */}
       {isApprover && (
         <div style={{ marginBottom: 28 }}>
@@ -416,6 +443,7 @@ export function EmployeeView() {
                           {r.reviewer_notes && <div style={{ fontSize: 11, color: C.textSub, marginTop: 3 }}>{r.reviewer_notes}</div>}
                         </td>
                         <td style={{ padding: "10px 16px" }}>
+                          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                           {r.status === "pending" && (
                             <button
                               onClick={() => setReviewReq(r)}
@@ -424,6 +452,8 @@ export function EmployeeView() {
                               Review
                             </button>
                           )}
+                          {cancelButton(r)}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -436,16 +466,6 @@ export function EmployeeView() {
       )}
 
       {/* ── My Requests — everyone, approvers included, so they can cancel their own ── */}
-      {cancelNotice && (
-        <div style={{
-          fontSize: 12.5, borderRadius: 8, padding: "10px 14px", marginBottom: 14,
-          color: cancelNotice.ok ? C.blue : C.red, background: cancelNotice.ok ? C.blueBg : C.redBg,
-          border: `1px solid ${cancelNotice.ok ? C.blueBd : C.redBd}`, display: "flex", gap: 10, alignItems: "center",
-        }}>
-          <span style={{ flex: 1 }}>{cancelNotice.text}</span>
-          <button onClick={() => setCancelNotice(null)} aria-label="Dismiss" style={{ background: "none", border: "none", cursor: "pointer", color: "inherit", fontSize: 16 }}>×</button>
-        </div>
-      )}
       {myRequests.length > 0 && (
         <div style={{ marginBottom: 28 }}>
           <div style={{ fontWeight: 700, fontSize: 15, color: C.text, marginBottom: 14 }}>My Requests</div>
@@ -479,19 +499,7 @@ export function EmployeeView() {
                       </td>
                       <td style={{ padding: "10px 16px", fontSize: 11, fontFamily: C.mono, color: C.textSub, whiteSpace: "nowrap" }}>{fmtDate(r.submitted_at)}</td>
                       <td style={{ padding: "10px 16px", whiteSpace: "nowrap", textAlign: "right" }}>
-                        {r.status !== "rejected" && (
-                          <button
-                            onClick={() => void cancelRequest(r)}
-                            disabled={cancellingId !== null}
-                            style={{
-                              fontSize: 11.5, fontWeight: 600, padding: "4px 12px", borderRadius: 6, fontFamily: C.font,
-                              cursor: cancellingId !== null ? "default" : "pointer", opacity: cancellingId !== null && cancellingId !== r.id ? 0.5 : 1,
-                              background: C.surface, color: C.textMid, border: `1px solid ${C.border}`,
-                            }}
-                          >
-                            {cancellingId === r.id ? "Cancelling…" : "Cancel request"}
-                          </button>
-                        )}
+                        {cancelButton(r)}
                       </td>
                     </tr>
                   );
