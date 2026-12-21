@@ -290,7 +290,12 @@ export function EmployeeView() {
   const isMine           = (r: PTORequest) => !!myEmail && (r.employee_email ?? "").toLowerCase() === myEmail;
   const myRequests       = requests.filter(isMine);
 
-  const cancelButton = (r: PTORequest) => r.status === "rejected" || !isMine(r) ? null : (
+  // Local today as YYYY-MM-DD: a request whose leave starts before today can't be cancelled.
+  const now      = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const isPast   = (r: PTORequest) => (r.start_date ?? "").slice(0, 10) < todayIso;
+
+  const cancelButton = (r: PTORequest) => r.status === "rejected" || !isMine(r) || isPast(r) ? null : (
     <button
       onClick={() => void cancelRequest(r)}
       disabled={cancellingId !== null}

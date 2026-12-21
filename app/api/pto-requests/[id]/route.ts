@@ -135,6 +135,7 @@ export async function PATCH(
 // the original email then lands on "not found — it may have been cancelled".
 //
 // Rejected requests can't be cancelled: there is nothing left to call off.
+// Nor can leave that started before today.
 
 export async function DELETE(
   _req: NextRequest,
@@ -155,6 +156,14 @@ export async function DELETE(
   }
   if (request.status === "rejected") {
     return NextResponse.json({ error: "A rejected request can't be cancelled." }, { status: 409 });
+  }
+  // Leave that started before today can't be cancelled. The browser applies
+  // this against the user's local date; here the server's UTC date gets one
+  // day of grace so someone behind UTC (the US) isn't refused a request that is
+  // still today-or-later where they are.
+  const cutoff = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  if (String(request.start_date).slice(0, 10) < cutoff) {
+    return NextResponse.json({ error: "This leave has already started, so it can't be cancelled." }, { status: 409 });
   }
 
   const { error: delErr } = await sb.from("pto_requests").delete().eq("id", id);
