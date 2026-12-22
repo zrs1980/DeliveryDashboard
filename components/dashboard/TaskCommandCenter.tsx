@@ -537,6 +537,280 @@ function AssigneeEditor({
   );
 }
 
+// ─── Bulk edit ───────────────────────────────────────────────────────────────
+
+type AssigneeMode = "add" | "remove" | "replace";
+
+/** One edit for every ticked task. Omitted = unchanged; priority / dueDate null = clear. */
+interface BulkPatch {
+  status?:    string;
+  priority?:  number | null;
+  dueDate?:   number | null;
+  assignees?: { mode: AssigneeMode; people: Assignee[] };
+}
+
+/**
+ * The bar shown above the table while tasks are ticked. Each field starts at
+ * "no change"; Apply sends only the ones that were set.
+ *
+ * Status options are the union of the ticked tasks' lists' statuses — lists
+ * don't all share one set, so a status missing from some lists is marked and
+ * those tasks are skipped rather than failing in ClickUp.
+ */
+function BulkEditBar({
+  rows,
+  statusesByList,
+  busy,
+  onApply,
+  onClear,
+}: {
+  rows: TaskRow[];
+  statusesByList: Record<string, CUStatus[]>;
+  busy: boolean;
+  /** Resolves false when nothing was sent (e.g. the confirm was cancelled). */
+  onApply: (patch: BulkPatch) => Promise<boolean>;
+  onClear: () => void;
+}) {
+  const [status, setStatus]     = useState("");
+  // "" = no change, "clear" = remove the priority, "1"–"4" = ClickUp's rank.
+  const [priority, setPriority] = useState("");
+  const [due, setDue]           = useState("");
+  const [clearDue, setClearDue] = useState(false);
+  const [mode, setMode]         = useState<AssigneeMode>("add");
+  const [people, setPeople]     = useState<Assignee[]>([]);
+  const [pickerPos, setPickerPos] = useState<{ top: number; left: number } | null>(null);
+  const [members, setMembers]   = useState<Assignee[] | null>(null);
+  const [memberError, setMemberError] = useState<string | null>(null);
+  const [query, setQuery]       = useState("");
+
+  const listIds = useMemo(
+    () => Array.from(new Set(rows.map(r => r.task.list?.id).filter((id): id is string => !!id))),
+    [rows],
+  );
+
+  const statusOptions = useMemo(() => {
+    const byKey = new Map<string, { status: string; order: number; lists: number }>();
+    let known = 0;
+    for (const id of listIds) {
+      const list = statusesByList[id];
+      if (!list?.length) continue;
+      known++;
+      for (const s of list) {
+        const key = s.status.toLowerCase();
+        const cur = byKey.get(key);
+        if (cur) { cur.lists++; cur.order = Math.min(cur.order, s.orderindex); }
+        else byKey.set(key, { status: s.status, order: s.orderindex, lists: 1 });
+      }
+    }
+    return Array.from(byKey.values())
+      .sort((a, b) => a.order - b.order || a.status.localeCompare(b.status))
+      .map(o => ({ value: o.status, label: statusLabel(o.status) + (o.lists < known ? " (not on every list)" : "") }));
+  }, [listIds, statusesByList]);
+
+  const openPicker = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setPickerPos({ top: r.bottom + 2, left: Math.min(r.left, window.innerWidth - 270) });
+    setQuery("");
+    setMemberError(null);
+    setMembers(null);
+    Promise.all(listIds.map(loadListMembers))
+      .then(lists => {
+        // Members of any ticked task's list, plus anyone already assigned (e.g.
+        // guests), so Remove can reach them too.
+        const all = new Map<number, Assignee>();
+        for (const m of lists.flat()) all.set(m.id, m);
+        for (const r of rows) for (const a of r.task.assignees) if (!all.has(a.id)) all.set(a.id, a);
+        setMembers(Array.from(all.values()).sort((a, b) => a.username.localeCompare(b.username)));
+      })
+      .catch(err => setMemberError(err instanceof Error ? err.message : "Couldn't load list members"));
+  };
+
+  const togglePerson = (m: Assignee) =>
+    setPeople(prev => prev.some(p => p.id === m.id) ? prev.filter(p => p.id !== m.id) : [...prev, m]);
+
+  const shownMembers = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (members ?? []).filter(m => !q || m.username.toLowerCase().includes(q));
+  }, [members, query]);
+
+  const patch: BulkPatch = {};
+  if (status) patch.status = status;
+  if (priority) patch.priority = priority === "clear" ? null : parseInt(priority);
+  if (clearDue) patch.dueDate = null;
+  else if (due) { const ms = dueFromInput(due); if (ms) patch.dueDate = ms; }
+  if (people.length) patch.assignees = { mode, people };
+  const hasChange = Object.keys(patch).length > 0;
+
+  const apply = async () => {
+    if (!(await onApply(patch))) return;
+    setStatus(""); setPriority(""); setDue(""); setClearDue(false); setPeople([]); setMode("add");
+  };
+
+  const label: React.CSSProperties = {
+    fontSize: 10, fontWeight: 700, color: C.textSub, textTransform: "uppercase",
+    letterSpacing: "0.04em", marginRight: 5,
+  };
+  const ctl: React.CSSProperties = {
+    fontSize: 12, padding: "3px 6px", borderRadius: 5, border: `1px solid ${C.border}`,
+    background: C.surface, color: C.text, fontFamily: C.font,
+  };
+  const n = rows.length;
+
+  return (
+    <div style={{
+      display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap",
+      background: C.blueBg, border: `1px solid ${C.blueBd}`, borderTop: "none",
+      padding: "8px 12px", fontSize: 12, color: C.text,
+    }}>
+      <span style={{ fontWeight: 700, color: C.blue }}>{n} task{n === 1 ? "" : "s"} selected</span>
+
+      <span style={{ display: "flex", alignItems: "center" }}>
+        <span style={label}>Status</span>
+        <select value={status} disabled={busy} onChange={e => setStatus(e.target.value)} style={ctl}>
+          <option value="">— no change —</option>
+          {statusOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      </span>
+
+      <span style={{ display: "flex", alignItems: "center" }}>
+        <span style={label}>Priority</span>
+        <select value={priority} disabled={busy} onChange={e => setPriority(e.target.value)} style={ctl}>
+          <option value="">— no change —</option>
+          {PRIORITY_OPTIONS.filter(o => o.value !== "none").map(o => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+          <option value="clear">Clear priority</option>
+        </select>
+      </span>
+
+      <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <span style={{ ...label, marginRight: 0 }}>Due</span>
+        <input
+          type="date"
+          value={due}
+          disabled={busy || clearDue}
+          onChange={e => setDue(e.target.value)}
+          style={{ ...ctl, opacity: clearDue ? 0.5 : 1 }}
+        />
+        <label style={{ display: "flex", alignItems: "center", gap: 4, color: C.textMid, cursor: "pointer" }}>
+          <input type="checkbox" checked={clearDue} disabled={busy} onChange={e => setClearDue(e.target.checked)} />
+          Clear
+        </label>
+      </span>
+
+      <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <span style={{ ...label, marginRight: 0 }}>Assignees</span>
+        <select value={mode} disabled={busy} onChange={e => setMode(e.target.value as AssigneeMode)} style={ctl}>
+          <option value="add">Add</option>
+          <option value="remove">Remove</option>
+          <option value="replace">Replace with</option>
+        </select>
+        <button
+          type="button"
+          disabled={busy || listIds.length === 0}
+          onClick={openPicker}
+          title={people.map(p => p.username).join(", ") || "Choose people"}
+          style={{ ...ctl, cursor: "pointer", maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+        >
+          {people.length ? people.map(p => firstName(p.username)).join(", ") : "Choose people…"}
+        </button>
+      </span>
+
+      <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
+        <button
+          type="button"
+          onClick={apply}
+          disabled={busy || !hasChange}
+          style={{
+            padding: "4px 12px", fontSize: 12, fontWeight: 700, borderRadius: 5, border: "none",
+            fontFamily: C.font, color: "#fff",
+            background: busy || !hasChange ? C.textSub : C.blue,
+            cursor: busy ? "wait" : hasChange ? "pointer" : "not-allowed",
+          }}
+        >
+          {busy ? "Updating…" : `Update ${n} task${n === 1 ? "" : "s"}`}
+        </button>
+        <button
+          type="button"
+          onClick={onClear}
+          disabled={busy}
+          style={{ background: "none", border: "none", color: C.textMid, cursor: "pointer", fontSize: 12, fontFamily: C.font, textDecoration: "underline" }}
+        >
+          Clear selection
+        </button>
+      </span>
+
+      {pickerPos && (
+        <>
+          <div onClick={() => setPickerPos(null)} style={{ position: "fixed", inset: 0, zIndex: 60 }} />
+          <div
+            onKeyDown={e => { if (e.key === "Escape") setPickerPos(null); }}
+            style={{
+              position: "fixed", top: pickerPos.top, left: pickerPos.left, zIndex: 61, width: 260,
+              background: C.surface, border: `1px solid ${C.border}`, borderRadius: 6,
+              boxShadow: C.shMd, fontFamily: C.font, fontSize: 12, color: C.text,
+            }}
+          >
+            <div style={{ padding: 6, borderBottom: `1px solid ${C.border}` }}>
+              <input
+                autoFocus
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Search people…"
+                style={{
+                  width: "100%", boxSizing: "border-box", padding: "4px 6px", fontSize: 12,
+                  fontFamily: C.font, border: `1px solid ${C.border}`, borderRadius: 4,
+                }}
+              />
+            </div>
+            <div style={{ maxHeight: 220, overflowY: "auto" }}>
+              {memberError && <div style={{ padding: "6px 8px", color: C.red }}>{memberError}</div>}
+              {!memberError && !members && <div style={{ padding: "6px 8px", color: C.textSub }}>Loading members…</div>}
+              {members && shownMembers.length === 0 && (
+                <div style={{ padding: "6px 8px", color: C.textSub }}>No matching members.</div>
+              )}
+              {members && shownMembers.map(m => {
+                const on = people.some(p => p.id === m.id);
+                return (
+                  <label
+                    key={m.id}
+                    style={{
+                      display: "flex", alignItems: "center", gap: 8, padding: "5px 8px", cursor: "pointer",
+                      background: on ? C.blueBg : "transparent",
+                    }}
+                  >
+                    <input type="checkbox" checked={on} onChange={() => togglePerson(m)} />
+                    {m.username}
+                  </label>
+                );
+              })}
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", padding: 6, borderTop: `1px solid ${C.border}` }}>
+              <button
+                onClick={() => setPickerPos(null)}
+                style={{
+                  padding: "3px 10px", fontSize: 12, fontWeight: 700, borderRadius: 4, fontFamily: C.font,
+                  border: "none", background: C.blue, color: "#fff", cursor: "pointer",
+                }}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Runs `fn` over `items`, at most `limit` at a time — ClickUp allows ~100 calls a minute. */
+async function runPool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await fn(items[next++]);
+  }));
+}
+
 // ─── StatusBadge ─────────────────────────────────────────────────────────────
 
 /** Badge colours, falling back to neutral for a status STATUS_STYLES doesn't know. */
@@ -659,14 +933,37 @@ const COLUMNS: Array<{ key: SortKey | null; label: string }> = [
   { key: null,        label: "Links" },
 ];
 
+/** A checkbox that can show "some ticked" — indeterminate is a DOM property, not an attribute. */
+function TriCheckbox({ checked, mixed, onChange, title }: {
+  checked: boolean; mixed: boolean; onChange: (on: boolean) => void; title: string;
+}) {
+  return (
+    <input
+      type="checkbox"
+      checked={checked}
+      ref={el => { if (el) el.indeterminate = mixed && !checked; }}
+      onChange={e => onChange(e.target.checked)}
+      title={title}
+      aria-label={title}
+      style={{ cursor: "pointer", accentColor: C.blue, margin: 0 }}
+    />
+  );
+}
+
 function TableHead({
   sortKey,
   sortDir,
   onSort,
+  allSelected,
+  someSelected,
+  onSelectAll,
 }: {
   sortKey: SortKey | null;
   sortDir: SortDir;
   onSort: (key: SortKey) => void;
+  allSelected: boolean;
+  someSelected: boolean;
+  onSelectAll: (on: boolean) => void;
 }) {
   const th: React.CSSProperties = {
     padding: "6px 10px",
@@ -683,6 +980,14 @@ function TableHead({
   return (
     <thead>
       <tr>
+        <th style={{ ...th, padding: "6px 0 6px 10px" }}>
+          <TriCheckbox
+            checked={allSelected}
+            mixed={someSelected}
+            onChange={onSelectAll}
+            title={allSelected ? "Untick every task shown" : "Tick every task shown"}
+          />
+        </th>
         {COLUMNS.map(({ key, label }) => {
           if (!key) return <th key={label} style={th}>{label}</th>;
           const active = sortKey === key;
@@ -719,10 +1024,14 @@ function TaskTableRow({
   onFieldChange,
   onOpenComments,
   onOpenDescription,
+  selected,
+  onToggleSelect,
 }: {
   task: CUTask;
   project: Project;
   isAlt: boolean;
+  selected: boolean;
+  onToggleSelect: (taskId: string) => void;
   scheduledAt?: string | null;
   statuses: CUStatus[] | undefined;
   saving: boolean;
@@ -760,6 +1069,8 @@ function TaskTableRow({
 
   const rowBg = hovered
     ? "#E8EEF8"
+    : selected
+    ? C.blueBg
     : isAlt
     ? C.alt
     : C.surface;
@@ -779,6 +1090,17 @@ function TaskTableRow({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => { setHovered(false); setShowParent(null); }}
     >
+      {/* Bulk-edit selection */}
+      <td style={{ ...td, padding: "0 0 0 10px" }}>
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={() => onToggleSelect(task.id)}
+          aria-label={`Select "${task.name}"`}
+          style={{ cursor: "pointer", accentColor: C.blue, margin: 0 }}
+        />
+      </td>
+
       {/* Status */}
       <td style={td}>
         <StatusSelect
@@ -1012,9 +1334,22 @@ function TaskTableRow({
 
 // ─── Group header row ─────────────────────────────────────────────────────────
 
-function GroupHeaderRow({ label }: { label: string }) {
+function GroupHeaderRow({ label, allSelected, someSelected, onSelectAll }: {
+  label: string;
+  allSelected: boolean;
+  someSelected: boolean;
+  onSelectAll: (on: boolean) => void;
+}) {
   return (
     <tr>
+      <td style={{ padding: "4px 0 4px 10px", background: "#DDEAF8", borderBottom: `1px solid ${C.border}`, borderTop: `1px solid ${C.border}` }}>
+        <TriCheckbox
+          checked={allSelected}
+          mixed={someSelected}
+          onChange={onSelectAll}
+          title={`Tick every task shown for ${label}`}
+        />
+      </td>
       <td
         colSpan={COLUMNS.length}
         style={{
@@ -1047,9 +1382,17 @@ function TaskTable({
   onFieldChange,
   onOpenComments,
   onOpenDescription,
+  selectedIds,
+  busyIds,
+  onToggleSelect,
+  onSelectMany,
 }: {
   rows: TaskRow[];
   groupByProject: boolean;
+  selectedIds: Set<string>;
+  busyIds: Set<string>;
+  onToggleSelect: (taskId: string) => void;
+  onSelectMany: (taskIds: string[], on: boolean) => void;
   scheduledMap: Map<string, string>;
   statusesByList: Record<string, CUStatus[]>;
   savingTaskId: string | null;
@@ -1088,6 +1431,7 @@ function TaskTable({
   }
 
   let rowIndex = 0;
+  const tickedCount = rows.filter(r => selectedIds.has(r.task.id)).length;
 
   const renderRow = (task: CUTask, project: Project, alt: boolean) => (
     <TaskTableRow
@@ -1097,7 +1441,9 @@ function TaskTable({
       isAlt={alt}
       scheduledAt={scheduledMap.get(task.id)}
       statuses={task.list?.id ? statusesByList[task.list.id] : undefined}
-      saving={savingTaskId === task.id}
+      saving={savingTaskId === task.id || busyIds.has(task.id)}
+      selected={selectedIds.has(task.id)}
+      onToggleSelect={onToggleSelect}
       onStatusChange={onStatusChange}
       onFieldChange={onFieldChange}
       onOpenComments={onOpenComments}
@@ -1130,7 +1476,17 @@ function TaskTable({
     for (const projectId of order) {
       const projectRows = groups.get(projectId)!;
       const projectLabel = projectRows[0].project.client;
-      result.push(<GroupHeaderRow key={`grp-${projectId}`} label={projectLabel} />);
+      const ids = projectRows.map(r => r.task.id);
+      const ticked = ids.filter(id => selectedIds.has(id)).length;
+      result.push(
+        <GroupHeaderRow
+          key={`grp-${projectId}`}
+          label={projectLabel}
+          allSelected={ticked === ids.length}
+          someSelected={ticked > 0}
+          onSelectAll={on => onSelectMany(ids, on)}
+        />,
+      );
       rowIndex = 0;
       for (const { task, project } of projectRows) {
         const alt = rowIndex % 2 === 1;
@@ -1150,6 +1506,7 @@ function TaskTable({
         fontFamily: C.font,
       }}>
         <colgroup>
+          <col style={{ width: 30 }} />
           <col style={{ width: 90 }} />
           <col style={{ width: 90 }} />
           <col />
@@ -1160,7 +1517,14 @@ function TaskTable({
           {/* Links now carries the comments button alongside CU/NS. */}
           <col style={{ width: 140 }} />
         </colgroup>
-        <TableHead sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
+        <TableHead
+          sortKey={sortKey}
+          sortDir={sortDir}
+          onSort={onSort}
+          allSelected={tickedCount > 0 && tickedCount === rows.length}
+          someSelected={tickedCount > 0}
+          onSelectAll={on => onSelectMany(rows.map(r => r.task.id), on)}
+        />
         <tbody>{buildRows()}</tbody>
       </table>
     </div>
@@ -1213,6 +1577,31 @@ export function TaskCommandCenter({ projects, onProjectsChange, initialTab, case
   const [actionError,    setActionError]    = useState<string | null>(null);
   const [commentTask,    setCommentTask]    = useState<CUTask | null>(null);
   const [descTask,       setDescTask]       = useState<CUTask | null>(null);
+
+  // ── Bulk edit ──
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkBusyIds, setBulkBusyIds] = useState<Set<string>>(new Set());
+  const [bulkNotice,  setBulkNotice]  = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Ticks belong to the sub-tab they were made on; carrying them to another
+  // would apply an edit to tasks the PM can't see.
+  useEffect(() => { setSelectedIds(new Set()); }, [tab]);
+
+  const toggleSelect = useCallback((taskId: string) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(taskId)) next.delete(taskId); else next.add(taskId);
+      return next;
+    });
+  }, []);
+
+  const selectMany = useCallback((taskIds: string[], on: boolean) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      for (const id of taskIds) { if (on) next.add(id); else next.delete(id); }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     fetch("/api/calendar/scheduled")
@@ -1411,6 +1800,134 @@ export function TaskCommandCenter({ projects, onProjectsChange, initialTab, case
     }
   }, [applyStatus]);
 
+  /**
+   * One edit across every ticked task. Each task is still its own ClickUp write
+   * (ClickUp has no bulk endpoint), run a few at a time; a failure reverts that
+   * task only and is listed, and the failed tasks stay ticked for a retry.
+   */
+  const applyBulk = useCallback(async (rows: TaskRow[], patch: BulkPatch) => {
+    const parts: string[] = [];
+    if (patch.status)                parts.push(`status → ${statusLabel(patch.status)}`);
+    if (patch.priority !== undefined) parts.push(`priority → ${patch.priority ? CU_PRIORITIES[patch.priority].priority : "none"}`);
+    if (patch.dueDate !== undefined)  parts.push(`due date → ${patch.dueDate ? formatDue(String(patch.dueDate)) : "none"}`);
+    if (patch.assignees) {
+      const names = patch.assignees.people.map(p => p.username).join(", ");
+      parts.push(patch.assignees.mode === "add" ? `add ${names}`
+        : patch.assignees.mode === "remove" ? `remove ${names}` : `assignees → ${names}`);
+    }
+    if (!parts.length || !rows.length) return false;
+    const n = rows.length;
+    if (!window.confirm(`Update ${n} task${n === 1 ? "" : "s"} in ClickUp?\n\n${parts.join("\n")}`)) return false;
+
+    setBulkNotice(null);
+    setActionError(null);
+    setBulkBusyIds(new Set(rows.map(r => r.task.id)));
+
+    let updated = 0, unchanged = 0;
+    const skipped: string[] = [];
+    const failed: Array<{ id: string; text: string }> = [];
+
+    await runPool(rows, 3, async ({ task: t }) => {
+      const payload: Record<string, unknown> = { taskId: t.id };
+      const optimistic: Partial<CUTask> = {};
+      const previous: Partial<CUTask> = {};
+
+      if (patch.priority !== undefined && priorityRank(t) !== patch.priority) {
+        payload.priority = patch.priority;
+        optimistic.priority = patch.priority ? CU_PRIORITIES[patch.priority] : null;
+        previous.priority = t.priority ?? null;
+      }
+      if (patch.dueDate !== undefined) {
+        const next = patch.dueDate != null ? String(patch.dueDate) : null;
+        if (dueInputValue(next) !== dueInputValue(t.due_date)) {
+          payload.dueDate = patch.dueDate;
+          optimistic.due_date = next;
+          previous.due_date = t.due_date;
+        }
+      }
+      if (patch.assignees) {
+        const picked = new Set(patch.assignees.people.map(p => p.id));
+        const current = t.assignees;
+        const nextList = patch.assignees.mode === "add"
+          ? [...current, ...patch.assignees.people.filter(p => !current.some(a => a.id === p.id))]
+          : patch.assignees.mode === "remove"
+          ? current.filter(a => !picked.has(a.id))
+          : patch.assignees.people;
+        const before = new Set(current.map(a => a.id));
+        const after  = new Set(nextList.map(a => a.id));
+        const add = [...after].filter(id => !before.has(id));
+        const rem = [...before].filter(id => !after.has(id));
+        if (add.length || rem.length) {
+          payload.assignees = { add, rem };
+          optimistic.assignees = nextList;
+          previous.assignees = current;
+        }
+      }
+
+      // Status: use the list's own spelling. A list known not to carry the
+      // status is skipped; one whose statuses never loaded is tried anyway.
+      let status: string | undefined;
+      if (patch.status) {
+        const list = t.list?.id ? statusesByList[t.list.id] : undefined;
+        const match = list?.find(s => s.status.toLowerCase() === patch.status!.toLowerCase());
+        if (list?.length && !match) {
+          skipped.push(t.name);
+        } else {
+          const target = match?.status ?? patch.status;
+          if (target.toLowerCase() !== t.status.status.toLowerCase()) {
+            status = target;
+            optimistic.status = { ...t.status, status: target };
+            previous.status = t.status;
+          }
+        }
+      }
+
+      const fieldsChanging = Object.keys(payload).length > 1;
+      if (!fieldsChanging && !status) { unchanged++; return; }
+
+      applyTask(t.id, x => ({ ...x, ...optimistic }));
+      const landed: Partial<CUTask> = {};
+      try {
+        if (fieldsChanging) {
+          const res = await fetch("/api/clickup/task-fields", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data?.error ?? `Request failed (${res.status})`);
+          if ("priority" in payload) landed.priority = data.priority ?? null;
+          if ("dueDate" in payload)  landed.due_date = data.due_date ?? null;
+          if ("assignees" in payload && Array.isArray(data.assignees)) landed.assignees = data.assignees;
+          // Fields are in; if the status write then fails, only the status reverts.
+          delete previous.priority; delete previous.due_date; delete previous.assignees;
+        }
+        if (status) {
+          const res = await fetch("/api/clickup/task-status", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ taskId: t.id, status }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data?.error ?? `Request failed (${res.status})`);
+          if (data.status) landed.status = { ...t.status, status: data.status };
+        }
+        applyTask(t.id, x => ({ ...x, ...landed }));
+        updated++;
+      } catch (e) {
+        applyTask(t.id, x => ({ ...x, ...landed, ...previous }));
+        failed.push({ id: t.id, text: `"${t.name}": ${e instanceof Error ? e.message : "unknown error"}` });
+      }
+    });
+
+    setBulkBusyIds(new Set());
+    setSelectedIds(new Set(failed.map(f => f.id)));
+
+    const lines = [`Updated ${updated} task${updated === 1 ? "" : "s"} in ClickUp.`];
+    if (unchanged) lines.push(`${unchanged} already had these values.`);
+    if (skipped.length) lines.push(`${skipped.length} skipped — their list has no "${statusLabel(patch.status ?? "")}" status: ${skipped.join(", ")}.`);
+    if (failed.length) lines.push(`${failed.length} failed (still ticked): ${failed.map(f => f.text).join(" · ")}`);
+    setBulkNotice({ ok: failed.length === 0, text: lines.join(" ") });
+    return true;
+  }, [applyTask, statusesByList]);
+
   const visibleProjects = selectedProject
     ? projects.filter(p => p.id === selectedProject)
     : projects;
@@ -1518,6 +2035,8 @@ export function TaskCommandCenter({ projects, onProjectsChange, initialTab, case
   };
 
   const activeRows = filterForTab(allRows, tab, showDone, showCancelled);
+  // Only ticks on rows still on screen count: a filter change can hide a ticked task.
+  const selectedRows = activeRows.filter(r => selectedIds.has(r.task.id));
 
   const totalDone = allRows.filter(({ task }) => isDone(task)).length;
 
@@ -1772,6 +2291,35 @@ export function TaskCommandCenter({ projects, onProjectsChange, initialTab, case
         })}
       </div>
 
+      {/* ── Bulk edit ── */}
+      {!onCasesTab && selectedRows.length > 0 && (
+        <BulkEditBar
+          rows={selectedRows}
+          statusesByList={statusOptionsByList}
+          busy={bulkBusyIds.size > 0}
+          onApply={patch => applyBulk(selectedRows, patch)}
+          onClear={() => setSelectedIds(new Set())}
+        />
+      )}
+      {bulkNotice && (
+        <div style={{
+          display: "flex", alignItems: "flex-start", gap: 10,
+          background: bulkNotice.ok ? C.blueBg : C.redBg,
+          border: `1px solid ${bulkNotice.ok ? C.blueBd : C.redBd}`,
+          borderTop: "none", padding: "9px 12px", fontSize: 12,
+          color: bulkNotice.ok ? C.blue : C.red,
+        }}>
+          <span style={{ flex: 1 }}>{bulkNotice.ok ? "✓" : "⚠"} {bulkNotice.text}</span>
+          <button
+            onClick={() => setBulkNotice(null)}
+            style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", fontSize: 15, lineHeight: 1, padding: 0 }}
+            aria-label="Dismiss"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {/* ── Status write error ── */}
       {/* Sits above the table because the row it refers to has already reverted
           to its old status — without this the click just appears to do nothing. */}
@@ -1818,6 +2366,10 @@ export function TaskCommandCenter({ projects, onProjectsChange, initialTab, case
             onFieldChange={changeFields}
             onOpenComments={setCommentTask}
             onOpenDescription={setDescTask}
+            selectedIds={selectedIds}
+            busyIds={bulkBusyIds}
+            onToggleSelect={toggleSelect}
+            onSelectMany={selectMany}
           />
         )}
       </div>
