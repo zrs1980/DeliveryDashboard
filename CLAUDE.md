@@ -1198,6 +1198,57 @@ tab's non-internal projects, with an Excel export and an **Approve Time** button
 
 ---
 
+## Module: My Time (Delivery Time → Time Entries subtab)
+
+The signed-in user enters **their own** time for a week and it is created as
+NetSuite `timebill` records. Google Calendar meetings sit beside the entries and
+become draft rows in one click. Not the Projects-tab Time Entries module above
+(that one reads everyone's time on a set of projects).
+
+```
+/lib/my-time-access.ts                 → pilot allow-list + requireMyTime() (server-only)
+/lib/my-time.ts                        → read/create/update/delete timebill, verify, calendar links
+/lib/my-time-types.ts                  → shapes shared with the client
+/app/api/my-time/route.ts              → GET ?from&to · POST {entries} · PATCH {id,…} · DELETE ?id
+/app/api/my-time/options/route.ts      → GET projects · GET ?projectId → leaf tasks
+/app/api/my-time/meetings/route.ts     → GET ?from&to → calendar meetings + logged/suggestion
+/app/api/my-time/access/route.ts       → GET { allowed } (display only)
+/components/dashboard/DeliveryTimeArea.tsx → Analysis | Time Entries subtab bar
+/components/dashboard/MyTimeEntries.tsx
+/supabase/my-time-schema.sql           → my_time_event_links, my_time_series_defaults
+```
+
+- **Pilot: one user.** `MY_TIME_EMAILS` in `lib/my-time-access.ts`. Without access the
+  Delivery Time tab shows no subtab bar at all. Every route re-checks — hiding is not the boundary.
+- **Own time only, enforced server-side.** The employee is resolved from the session email
+  against the NetSuite roster (domain-tolerant, `samePerson`); no request field names an
+  employee. Reads filter on it; update/delete re-read the entry's employee first. A fallback
+  roster (NetSuite down) refuses rather than guessing an id.
+- **Project task is required** and must be a leaf task on the chosen project (checked before
+  writing — NetSuite won't take time on a summary task).
+- **Every write is read back.** Same reason as the approve route: NetSuite 204s writes it
+  ignores. Create confirms the entry exists on this employee with these hours; update confirms
+  the fields changed. Approved/rejected entries are locked.
+- **Unverified against the account at build time (December 2026)** — no local NetSuite
+  credentials. Settle on the first real save: (1) `hours` is sent as a number, retried once as
+  `"H:MM"` if NetSuite rejects the hours value; (2) the service item is copied from the user's
+  latest entry on the same task/project, else omitted; (3) the integration role needs
+  permission to enter time for other employees; (4) weekly timesheets, if enabled, may refuse
+  standalone timebills. Update this note once known.
+- **Drafts are browser-only** (localStorage per week) until "Save to NetSuite" (Ctrl+Enter).
+- **Calendar:** primary calendar via the user's stored Google token (calendar scope is already
+  requested at sign-in). Skips all-day, declined, out-of-office and working-location events.
+  Hours = meeting length rounded to 0.25h; memo = meeting title.
+- **Suggestions:** a recurring meeting reuses the project/task last saved for its series
+  (`my_time_series_defaults`); otherwise attendee domains → `buildDomainMap()` → customer →
+  its active project, **only when unambiguous** (narrowed to projects the user logged in the
+  last 90 days). A wrong pre-fill is worse than none.
+- **No double logging:** `my_time_event_links` maps event → timebill id. A meeting shows
+  "Logged" only while that entry still exists in NetSuite. The Supabase tables are optional:
+  without them entries still save, with an amber warning on the meetings panel.
+
+---
+
 ## Module: Fireflies Meetings
 
 `🪰 Fireflies Meetings` tab — same layout as the Zoom Meetings tab, sourced from Fireflies.ai. Auth is a single `FIREFLIES_API_KEY`; no OAuth, no scopes.

@@ -11,6 +11,7 @@ import { ResourceAllocation } from "@/components/dashboard/ResourceAllocation";
 import { TimeEntries } from "@/components/dashboard/TimeEntries";
 import { ProjectMetrics } from "@/components/dashboard/ProjectMetrics";
 import { TimeAnalysis } from "@/components/dashboard/TimeAnalysis";
+import { DeliveryTimeArea } from "@/components/dashboard/DeliveryTimeArea";
 import { ConsultantView } from "@/components/dashboard/ConsultantView";
 import { CasesView } from "@/components/dashboard/CasesView";
 import { AiInsights } from "@/components/dashboard/AiInsights";
@@ -735,7 +736,7 @@ export default function DashboardPage() {
         {/* Delivery Time */}
         {tab === "delivery-time" && (
           <div style={{ background: "#fff", borderRadius: 12, border: `1px solid ${C.border}`, boxShadow: "0 2px 12px rgba(0,0,0,0.05)", padding: "20px 22px" }}>
-            <TimeAnalysis title="Delivery Time" filterDepartment="Consulting,PMO,Support,Consulting Manager" />
+            <DeliveryTimeArea />
           </div>
         )}
 
