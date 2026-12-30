@@ -95,6 +95,8 @@ export function IntakeIdeasView() {
   const [draft, setDraft]     = useState<IntakeIdea | null>(null);
   const [saving, setSaving]   = useState(false);
   const [error, setError]     = useState<string | null>(null);
+  /** Shown after the form closes, e.g. the idea saved but its email didn't send. */
+  const [warning, setWarning] = useState<string | null>(null);
 
   const [q, setQ]               = useState("");
   const [fPriority, setFPriority] = useState("");
@@ -159,6 +161,7 @@ export function IntakeIdeasView() {
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       const saved = data.idea as IntakeIdea;
       setIdeas(list => [saved, ...list.filter(i => i.id !== saved.id)]);
+      setWarning(typeof data.warning === "string" ? data.warning : null);
       setDraft(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to save the idea");
@@ -213,6 +216,16 @@ export function IntakeIdeasView() {
             </button>
           )}
         </div>
+
+        {warning && (
+          <div style={{
+            display: "flex", gap: 10, alignItems: "center", padding: "8px 20px", fontSize: 12,
+            background: C.orangeBg, color: C.orange, borderBottom: `1px solid ${C.orangeBd}`,
+          }}>
+            <span style={{ flex: 1 }}>{warning}</span>
+            <button onClick={() => setWarning(null)} style={{ border: 0, background: "none", cursor: "pointer", color: "inherit" }}>✕</button>
+          </div>
+        )}
 
         {/* Filters */}
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", padding: "12px 20px", borderBottom: `1px solid ${C.border}` }}>

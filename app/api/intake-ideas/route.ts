@@ -2,8 +2,54 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { deleteRecord, patchRecord, postRecord, runSuiteQLAll } from "@/lib/netsuite";
 import { IDEA_FIELDS as F, IDEA_RECORD, IDEA_STATUSES, REJECTED_STATUS, cleanIdea, priorityOf, statusFields, type IntakeIdea } from "@/lib/intake-ideas";
+import { sendAsUser } from "@/lib/gmail-send";
 
 export const revalidate = 0;
+
+/**
+ * Who hears about every NEW idea (not edits). Here rather than in
+ * lib/intake-ideas.ts because that module ships to the browser.
+ */
+const NEW_IDEA_RECIPIENTS = ["rodrigo@loopservices.co", "andrea@looperp.ai"];
+
+/**
+ * Email the recipients about a new idea, from the submitter's own Gmail (this
+ * app has no service sender — see lib/gmail-send.ts). Never throws and never
+ * fails the save: the idea already exists in NetSuite. Returns a warning to
+ * show, or null when sent.
+ */
+async function notifyNewIdea(senderEmail: string, idea: IntakeIdea): Promise<string | null> {
+  const base = String(process.env.AUTH_URL ?? "").replace(/\/$/, "");
+  const lines = [
+    `A new intake idea was submitted${idea.submittedBy ? ` by ${idea.submittedBy}` : ""}.`,
+    "",
+    `Idea:      ${idea.name}`,
+    `Customer:  ${idea.customerName || "Internal (delivery team)"}`,
+    `Priority:  ${idea.priority}`,
+    `Date:      ${idea.date}`,
+    "",
+    "Business case:",
+    idea.userStory || "—",
+    "",
+    "Definition of done:",
+    idea.dod || "—",
+  ];
+  if (base) lines.push("", `Review it: ${base}/?tab=intake-ideas`);
+
+  try {
+    const res = await sendAsUser(senderEmail, {
+      to:      NEW_IDEA_RECIPIENTS.join(", "),
+      subject: `New intake idea: ${idea.name}`,
+      body:    lines.join("\n"),
+    });
+    if (res.ok) return null;
+    console.error(`[/api/intake-ideas] new-idea email failed for ${senderEmail}: ${res.error}`);
+    return `Idea saved, but the notification email wasn't sent: ${res.error}`;
+  } catch (err) {
+    console.error("[/api/intake-ideas] new-idea email threw:", err);
+    return "Idea saved, but the notification email wasn't sent.";
+  }
+}
 
 interface Row {
   id: string;
@@ -126,6 +172,7 @@ export async function POST(req: NextRequest) {
     };
 
     let id = idea.id;
+    const isNew = !(id > 0);
     if (id > 0) {
       // null clears the customer when the idea is switched to internal.
       fields[F.customer] = idea.customerId ? { id: String(idea.customerId) } : null;
@@ -137,7 +184,9 @@ export async function POST(req: NextRequest) {
     console.log(`[/api/intake-ideas] idea ${id} saved by ${session.user.email}`);
 
     const [saved] = await readIdeas(id);
-    return NextResponse.json({ idea: saved ?? { ...idea, id } });
+    const result = saved ?? { ...idea, id };
+    const warning = isNew && session.user.email ? await notifyNewIdea(session.user.email, result) : null;
+    return NextResponse.json({ idea: result, ...(warning ? { warning } : {}) });
   } catch (err) {
     return fail("POST", err);
   }
