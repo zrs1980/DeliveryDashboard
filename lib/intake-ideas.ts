@@ -12,7 +12,7 @@
 //   Fields       custrecord_loop_idea_date        Date
 //                custrecord_loop_idea_customer    List/Record → Customer
 //                custrecord_loop_idea_submitted_by Free-Form Text
-//                custrecord_loop_idea_user_story  Long Text
+//                custrecord_loop_idea_user_story  Long Text  (shown as "Business case")
 //                custrecord_loop_idea_dod         Long Text
 //                custrecord_loop_idea_priority    Free-Form Text
 //                custrecord_loop_idea_status      Free-Form Text

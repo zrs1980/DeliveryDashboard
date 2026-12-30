@@ -256,7 +256,7 @@ export function IntakeIdeasView() {
                   <th style={th}>Submitted by</th>
                   <th style={th}>Priority</th>
                   <th style={{ ...th, minWidth: 170 }}>Status</th>
-                  <th style={{ ...th, minWidth: 260 }}>User story</th>
+                  <th style={{ ...th, minWidth: 260 }}>Business case</th>
                   <th style={{ ...th, minWidth: 220 }}>Definition of done</th>
                   <th style={th} />
                 </tr>
@@ -407,13 +407,12 @@ export function IntakeIdeasView() {
               </div>
 
               <div>
-                <span style={label}>User story</span>
+                <span style={label}>Business case</span>
                 <div style={hint}>
-                  The narrative needed to understand the idea. What problem are we solving? What value are we adding to the
-                  customer? Add each point of view that applies (sales, billing, A/R, A/P, management…).
+                  Describe the idea. What problem does it solve, and what value does it add for the customer or for us?
                 </div>
                 <textarea rows={7} value={draft.userStory} onChange={e => set("userStory", e.target.value)}
-                  placeholder={"As a … I want … so that …\n\nSales: …\nBilling: …\nA/R: …"} style={{ ...input, resize: "vertical" }} />
+                  placeholder={"The problem today: …\nWhat we propose: …\nThe value: …"} style={{ ...input, resize: "vertical" }} />
               </div>
 
               <div>
