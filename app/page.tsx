@@ -53,6 +53,7 @@ type Tab = "projects" | "tasks" | "resources" | "delivery-time" | "time" | "mgr-
 
 const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   { id: "projects",   label: "Projects",    icon: "📊" },
+  { id: "projectMgmt", label: "Project Status Reports", icon: "📋" },
   { id: "tasks",      label: "Tasks",       icon: "🗂️" },
   { id: "resources",      label: "Resource Allocation", icon: "👥" },
   { id: "delivery-time", label: "Delivery Time",       icon: "🚚" },
@@ -84,7 +85,6 @@ const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   // Hidden from the nav (Nov 2026), not removed: links that navigate to a
   // customer still open it. Restore with:
   //   { id: "customers",        label: "Customers",        icon: "🏢" },
-  { id: "projectMgmt",      label: "PM",               icon: "📋" },
   { id: "mgr-pto",          label: "Manager PTO",      icon: "🗓️" },
   // "cs" and "crm" are gone from the nav — they are entries in the Customers
   // bar now, and their render branches were removed with them. Unlike

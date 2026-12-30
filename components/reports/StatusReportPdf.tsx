@@ -1,11 +1,12 @@
 "use client";
 // ─── Weekly Project Status Report — branded PDF deck ──────────────────────────
 //
-// 16:9 landscape slides styled to match the Loop Services status deck the PM
-// already sends (palette sampled from the July 2026 Oxide template). Rendered
-// with @react-pdf/renderer so the wizard preview and the downloaded file are
-// byte-for-byte the same document.
+// 16:9 landscape slides in the loopservices.co brand: white slides, deep teal
+// accents, Inter, the site's logo (palette and its sources: `D` in
+// lib/status-report.ts). Rendered with @react-pdf/renderer so the wizard
+// preview and the downloaded file are byte-for-byte the same document.
 
+import { createContext, useContext } from "react";
 import { Document, Font, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import {
   D, DELIVERABLE_META, MILESTONE_META, SEVERITY_META, STATUS_META,
@@ -13,19 +14,21 @@ import {
   type Bullet, type StatusReport,
 } from "@/lib/status-report";
 
-// DM Sans is served from /public/fonts so PDF generation never depends on an
-// external font fetch — a failed fetch would throw and break the download.
-// In the browser that's a same-origin path; PDF_FONT_DIR lets Node render the
-// same document from disk (used by the render check in scripts/).
+// Inter (the loopservices.co font) is served from /public/fonts so PDF
+// generation never depends on an external font fetch — a failed fetch would
+// throw and break the download. Static instances, not the variable font, which
+// react-pdf doesn't handle. In the browser that's a same-origin path;
+// PDF_FONT_DIR lets Node render the same document from disk (used by the render
+// check in scripts/).
 const FONT_BASE =
   typeof window !== "undefined" ? "/fonts" : (process.env.PDF_FONT_DIR ?? "/fonts");
 
 Font.register({
-  family: "DM Sans",
+  family: "Inter",
   fonts: [
-    { src: `${FONT_BASE}/DMSans-Regular.ttf`, fontWeight: 400 },
-    { src: `${FONT_BASE}/DMSans-Medium.ttf`,  fontWeight: 500 },
-    { src: `${FONT_BASE}/DMSans-Bold.ttf`,    fontWeight: 700 },
+    { src: `${FONT_BASE}/Inter-Regular.ttf`, fontWeight: 400 },
+    { src: `${FONT_BASE}/Inter-Medium.ttf`,  fontWeight: 500 },
+    { src: `${FONT_BASE}/Inter-Bold.ttf`,    fontWeight: 700 },
   ],
 });
 // react-pdf hyphenates aggressively by default, which looks broken in a deck.
@@ -38,7 +41,7 @@ const s = StyleSheet.create({
   page: {
     width: PAGE.width, height: PAGE.height,
     backgroundColor: D.navy, color: D.textOn,
-    fontFamily: "DM Sans", fontSize: 11,
+    fontFamily: "Inter", fontSize: 11,
     paddingTop: 30, paddingBottom: 34, paddingHorizontal: PAD,
   },
   cover: { backgroundColor: D.navyDeep },
@@ -107,28 +110,50 @@ const s = StyleSheet.create({
   },
   footerText: { fontSize: 8, color: D.textDim },
 
-  // No fontStyle here: only regular/medium/bold DM Sans are registered, and
+  // No fontStyle here: only regular/medium/bold Inter are registered, and
   // react-pdf throws outright on a style it can't resolve.
   overflowNote: { fontSize: 8.5, color: D.textDim, marginTop: 7 },
 });
 
 // ─── Primitives ───────────────────────────────────────────────────────────────
 
-function Chip({ label, color, bg }: { label: string; color: string; bg?: string }) {
+/** `end`: right-align in a right-aligned column. s.chip's alignSelf overrides the column's alignItems otherwise. */
+function Chip({ label, color, bg, end }: { label: string; color: string; bg?: string; end?: boolean }) {
   return (
-    <View style={[s.chip, { borderColor: color, backgroundColor: bg ?? "transparent" }]}>
+    <View style={[s.chip, { borderColor: color, backgroundColor: bg ?? "transparent" }, end ? { alignSelf: "flex-end" } : {}]}>
       <Text style={[s.chipText, { color }]}>{label}</Text>
     </View>
   );
 }
 
-function Footer({ report, page }: { report: StatusReport; page: number }) {
+/** The logo path, set once by StatusReportPdf so every slide's footer can show it. */
+const LogoCtx = createContext("/loop-services-logo.png");
+
+/** Brand band across the top of a slide: deep teal over a thin light-aqua line. */
+function TopBand() {
   return (
-    <View style={s.footer} fixed>
-      <Text style={s.footerText}>Loop Services · {report.meta.client}</Text>
-      <Text style={s.footerText}>Week ending {fmtLong(report.meta.weekEnding)}</Text>
-      <Text style={s.footerText}>{page}</Text>
+    <View fixed style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
+      <View style={{ height: 6, backgroundColor: D.accent }} />
+      <View style={{ height: 2, backgroundColor: D.tealLight }} />
     </View>
+  );
+}
+
+function Footer({ report, page }: { report: StatusReport; page: number }) {
+  const logo = useContext(LogoCtx);
+  return (
+    <>
+      <TopBand />
+      <View style={s.footer} fixed>
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
+          {/* 2000×700 source → keep the 20:7 ratio */}
+          <Image src={logo} style={{ width: 46, height: 16, objectFit: "contain", marginRight: 8 }} />
+          <Text style={s.footerText}>{report.meta.client}</Text>
+        </View>
+        <Text style={s.footerText}>Week ending {fmtLong(report.meta.weekEnding)}</Text>
+        <Text style={[s.footerText, { color: D.accentSoft, fontWeight: 700 }]}>{page}</Text>
+      </View>
+    </>
   );
 }
 
@@ -195,9 +220,15 @@ function CoverSlide({ report, logoSrc }: { report: StatusReport; logoSrc: string
   const m = report.meta;
   return (
     <Page size={PAGE} style={[s.page, s.cover]} wrap={false}>
-      <Image src={logoSrc} style={{ width: 132, height: 44, objectFit: "contain" }} />
+      <TopBand />
+      {/* Brand edge down the right side: deep teal, then light aqua */}
+      <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: 18, backgroundColor: D.accent }} />
+      <View style={{ position: "absolute", top: 0, bottom: 0, right: 18, width: 4, backgroundColor: D.tealLight }} />
 
-      <View style={{ flexDirection: "row", flex: 1, marginTop: 34 }}>
+      {/* 2000×700 source → keep the 20:7 ratio */}
+      <Image src={logoSrc} style={{ width: 200, height: 70, objectFit: "contain", marginTop: 6, marginLeft: -6 }} />
+
+      <View style={{ flexDirection: "row", flex: 1, marginTop: 10 }}>
         {/* Left — title block */}
         <View style={{ flex: 1.45, justifyContent: "center", paddingRight: 30 }}>
           <Text style={{ fontSize: 10, letterSpacing: 2, color: D.accentSoft, fontWeight: 700, marginBottom: 12 }}>
@@ -485,7 +516,7 @@ function MilestonesSlide({ report }: { report: StatusReport }) {
                 <Text style={[s.td, { flex: MS_COLS[2], textAlign: "right" }]}>{fmtShort(m.estDueDate)}</Text>
                 <Text style={[s.tdMuted, { flex: MS_COLS[3], textAlign: "right" }]}>{fmtShort(m.origDueDate)}</Text>
                 <View style={{ flex: MS_COLS[4], alignItems: "flex-end" }}>
-                  <Chip label={m.extended ? `${meta.label} (ext.)` : meta.label} color={meta.color} />
+                  <Chip end label={m.extended ? `${meta.label} (ext.)` : meta.label} color={meta.color} />
                 </View>
               </View>
             );
@@ -697,6 +728,7 @@ function BudgetSlide({ report }: { report: StatusReport }) {
             <Text style={[s.td, { flex: BUD_COLS[4], textAlign: "right" }]}>{fmtNum(r.remainingHours)}</Text>
             <View style={{ flex: BUD_COLS[5], alignItems: "flex-end" }}>
               <Chip
+                end
                 label={r.status}
                 color={r.status === "Complete" ? D.green : r.status === "In Progress" ? D.accentSoft : D.textDim}
               />
@@ -780,7 +812,7 @@ function ActionsSlide({ report }: { report: StatusReport }) {
               </View>
               <Text style={[s.td, { flex: ACT_COLS[2], textAlign: "right" }]}>{fmtShort(a.dueDate)}</Text>
               <View style={{ flex: ACT_COLS[3], alignItems: "flex-end" }}>
-                <Chip label={a.status || "Open"} color={D.textDim} />
+                <Chip end label={a.status || "Open"} color={D.textDim} />
               </View>
             </View>
           ))}
@@ -808,14 +840,16 @@ export function StatusReportPdf({
       subject={`Weekly project status report for ${report.meta.projectLabel}`}
       creator="Loop Services Delivery Dashboard"
     >
-      <CoverSlide        report={report} logoSrc={logoSrc} />
-      <RecapSlide        report={report} />
-      <DeliverablesSlide report={report} />
-      <MilestonesSlide   report={report} />
-      <WhatsNextSlide    report={report} />
-      <RisksSlide        report={report} />
-      <BudgetSlide       report={report} />
-      <ActionsSlide      report={report} />
+      <LogoCtx.Provider value={logoSrc}>
+        <CoverSlide        report={report} logoSrc={logoSrc} />
+        <RecapSlide        report={report} />
+        <DeliverablesSlide report={report} />
+        <MilestonesSlide   report={report} />
+        <WhatsNextSlide    report={report} />
+        <RisksSlide        report={report} />
+        <BudgetSlide       report={report} />
+        <ActionsSlide      report={report} />
+      </LogoCtx.Provider>
     </Document>
   );
 }

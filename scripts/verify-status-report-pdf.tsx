@@ -183,7 +183,7 @@ function report(label: string, r: StatusReport) {
  *
  * Node can't reach /fonts/*.ttf, so this script always renders under react-pdf's
  * Helvetica fallback — and Helvetica HAS an oblique. That means a `fontStyle:
- * "italic"` renders fine here and then throws in the browser, where DM Sans is
+ * "italic"` renders fine here and then throws in the browser, where Inter is
  * registered with weights only. Exactly how that bug reached production. Check the
  * stylesheet directly instead of relying on the render.
  */
@@ -194,7 +194,7 @@ function assertFontStylesAreRegistered() {
   const styles = src.match(/fontStyle\s*:/g);
   if (styles) {
     throw new Error(
-      `${path} uses fontStyle ${styles.length}×, but only regular/medium/bold DM Sans ` +
+      `${path} uses fontStyle ${styles.length}×, but only regular/medium/bold Inter ` +
       `is registered — react-pdf will throw "Could not resolve font" in the browser. ` +
       `Register an italic face or drop the style.`,
     );
@@ -227,7 +227,9 @@ async function main() {
   if (allocated !== 451) throw new Error(`phase children are being double-counted: allocated ${allocated}, expected 451`);
   console.log("\n✓ 20-row projecttask tree collapsed to 5 phases, no double-counting");
 
-  const logo = resolve("public/loop-services-logo.png");
+  // A data URI, not a path: on Windows react-pdf reads a drive path as a URL with
+  // scheme "c:" and tries to fetch it, so the logo silently drops out.
+  const logo = `data:image/png;base64,${readFileSync(resolve("public/loop-services-logo.png")).toString("base64")}`;
   for (const [name, r] of [["typical", typical], ["high volume", heavy]] as const) {
     const buf = await renderToBuffer(<StatusReportPdf report={r} logoSrc={logo} />);
     console.log(`✓ ${name.padEnd(12)} rendered ${buf.length.toLocaleString()} bytes`);

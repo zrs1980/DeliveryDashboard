@@ -1083,7 +1083,7 @@ Filename: **`<Meeting Type> - <Meeting name> - <YYYY-MM-DD>`**. `MEETING_TYPES` 
 
 ## Module: PM tab project drill-down
 
-Drilling into a project in the PM tab shows a summary band and four tabs. The band and tabs render **only when a NetSuite-backed project is in focus** (`reportProject`) — ClickUp tasks, the NS task table and meeting history are all per-project and have nothing to show for "All Projects" or a native project with no `ns_project_id`. Those fall through to the phases view exactly as before.
+The "PM" tab is labelled **Project Status Reports** in the nav since December 2026 (Tab id `projectMgmt` unchanged). Drilling into a project in it shows a summary band and four tabs. The band and tabs render **only when a NetSuite-backed project is in focus** (`reportProject`) — ClickUp tasks, the NS task table and meeting history are all per-project and have nothing to show for "All Projects" or a native project with no `ns_project_id`. Those fall through to the phases view exactly as before.
 
 ```
 /components/dashboard/ProjectSummaryHeader.tsx  → health, progress vs burn, hours, SPI, gap, go-live, links
@@ -1384,7 +1384,7 @@ Zoom staff confirmed on the developer forum (Jan 2024, re-confirmed July 2026) t
 
 ## Module: Weekly Client Status Report
 
-Generates the client-facing weekly status deck a PM would otherwise assemble by hand from NetSuite and ClickUp. Entry point is a **📄 Weekly Status Report** button in the PM tab's project drill-down (`PMView`, breadcrumb row) — shown only for projects backed by a NetSuite job, since the report needs phase budgets and task detail.
+Generates the client-facing weekly status deck a PM would otherwise assemble by hand from NetSuite and ClickUp. Entry point is a **📄 Weekly Status Report** button in the **Project Status Reports** tab's (formerly "PM"; Tab id still `projectMgmt`, second in the nav after Projects) project drill-down (`PMView`, breadcrumb row) — shown only for projects backed by a NetSuite job, since the report needs phase budgets and task detail.
 
 Supports the PMO cadence: a Tuesday status call with the customer, then the report at end of week. The default reporting week ends on the **Friday** of the current week (`fridayOf`), and the standing Tuesday call is auto-inserted into the meetings list.
 
@@ -1421,15 +1421,26 @@ Cover · Quick Recap (status + phase tracker + accomplishments) · Deliverables 
 
 ### Deck palette
 
-Sampled from the July 2026 Oxide deck so output matches what the PM already sends. Exported as `D` in `lib/status-report.ts` — **do not use the dashboard's `C` tokens in the PDF**, they're a light-theme UI palette.
+**loopservices.co brand (December 2026)** — white slides, deep-teal accents, Inter, the
+site's logo (`public/loop-services-logo.png`, byte-identical to the one on the site). Hex
+values are the site's own, read from its Webflow stylesheet's `:root`. Replaced the dark-navy
+deck sampled from the July 2026 Oxide template, which hid the teal logo. Exported as `D` in
+`lib/status-report.ts` — **do not use the dashboard's `C` tokens in the PDF**. Token names are
+left over from the dark deck (`navy` = slide background, `textOn` = strongest text, `*Deep` =
+light fill behind a status color).
 
 | Token | Hex | Use |
 |---|---|---|
-| `navy` / `navyDeep` | `#0A1628` / `#060E1F` | slide / cover background |
-| `card` / `cardAlt` / `cardLine` | `#0D2247` / `#1A3A6B` / `#1E3A5F` | panels, table headers, borders |
-| `accent` / `accentSoft` | `#3D6EC4` / `#5B8DEF` | headings, bullets, rules |
-| `green` / `amber` / `red` | `#22C55E` / `#F5B942` / `#EF6461` | ON TRACK / AT RISK / CRITICAL |
-| `textMut` / `textDim` / `textFaint` | `#AEC0D6` / `#8B9BB4` / `#D0DCEF` | body text tiers |
+| `navy` / `navyDeep` | `#FFFFFF` / `#FFFFFF` | slide / cover background |
+| `card` / `cardAlt` / `cardLine` | `#F5F8F8` / `#E4F2F1` / `#D3E6E4` | panels, table headers, borders |
+| `accent` / `accentSoft` | `#155956` / `#347874` | bands & rules / eyebrows, bullets, card titles (site `--navy`, `--navy-halfs`) |
+| `teal` / `tealLight` | `#2A9590` / `#B8E0DE` | logo teal / light aqua line under the top band |
+| `green` / `amber` / `red` | `#15803D` / `#B45309` / `#B42318` | ON TRACK / AT RISK / CRITICAL (darkened to read on white — RAG, not brand) |
+| `textOn` / `textFaint` / `textMut` / `textDim` | `#0A1F1E` / `#22312F` / `#4A5B5A` / `#6E7488` | text tiers, strongest first (site `--dark`, `--body-display`) |
+
+Every slide has a deep-teal band across the top (`TopBand`) and the logo in the footer (via
+`LogoCtx`, so slides don't each take a `logoSrc` prop); the cover has a larger logo and a teal
+edge down the right side.
 
 ### Baselines — why the extra table
 
@@ -1441,13 +1452,13 @@ Neither NetSuite nor ClickUp keeps a prior value, so the deck's **"Orig. Due Dat
 - **Claude cannot change numbers.** `applyPatch()` hard-preserves `budget.rows`, `recap.metrics`, `recap.phaseTracker` and `recap.delta`. The model may describe hours but never restate them, or the deck would stop reconciling with NetSuite. Keep this guarantee if you extend the patch schema.
 - **Every AI value is re-validated** in `applyPatch()` — enums coerced, ids minted, unknown fields dropped. A malformed response degrades to a no-op instead of corrupting the report.
 - **`@react-pdf/renderer` must never SSR.** Always reach the PDF through `next/dynamic(..., { ssr: false })`; `usePDF` breaks during server rendering.
-- **Fonts are local, not CDN.** `/public/fonts/DMSans-*.ttf` are static (non-variable) TrueType, fetched same-origin. A remote font fetch would add a failure mode to a client deliverable. If a font fetch does fail, react-pdf falls back to Helvetica and the PDF still generates — verified.
+- **Fonts are local, not CDN.** `/public/fonts/Inter-*.ttf` (status report; `DMSans-*.ttf` are still used by `ReleasePdf`) are static (non-variable) TrueType, fetched same-origin. A remote font fetch would add a failure mode to a client deliverable. If a font fetch does fail, react-pdf falls back to Helvetica and the PDF still generates — verified.
 - **`CUTask.date_done` / `date_closed` / `date_updated`** were added to the type to work out what closed *inside* the reporting week. ClickUp already returns them on every task fetch; don't strip them.
 - **Accomplishments come from close dates, not status.** A task that is `done` but closed weeks ago is not this week's accomplishment.
 - **Loop vs customer split** matches ClickUp assignee usernames against `EMPLOYEES` + `PMS` (`isLoopPerson`, normalised + first/last-initial patterns). ClickUp usernames are inconsistent, so the wizard lets the PM move rows that land on the wrong side.
-- **Never use `fontStyle` (or an unregistered `fontWeight`) in `StatusReportPdf`.** Only DM Sans 400/500/700 are registered, and react-pdf throws `Could not resolve font for DM Sans, fontWeight 400, fontStyle italic` — killing the whole preview, not just that one line. This reached production once via an italic `overflowNote`. The Node render check *cannot* catch it, because fonts don't load under Node and the Helvetica fallback does have an oblique, so the verify script asserts against the stylesheet source instead.
+- **Never use `fontStyle` (or an unregistered `fontWeight`) in `StatusReportPdf`.** Only Inter 400/500/700 are registered, and react-pdf throws `Could not resolve font for Inter, fontWeight 400, fontStyle italic` — killing the whole preview, not just that one line. This reached production once via an italic `overflowNote`. The Node render check *cannot* catch it, because fonts don't load under Node and the Helvetica fallback does have an oblique, so the verify script asserts against the stylesheet source instead.
 - **`projecttask` rows are a tree — filter on `parent IS NULL` to get phases.** `isPhaseRow()` matches loosely (any title containing "planning", "design", "pm"), so title matching alone returns task rows too: Salt and Stone (18403) reported **20 "phase rows"**. `selectPhaseRows()` takes top-level rows, then one row per canonical phase number (largest budget wins), falling back to top-level-rows-with-hours and then to project-level totals. Summing all matching rows would also double-count, since a phase's `actualwork` rolls up its children.
-- **`renderToBuffer` in Node** needs `PDF_FONT_DIR` and an absolute `logoSrc`; browser-relative paths resolve to nothing. See the verify script.
+- **`renderToBuffer` in Node** needs `PDF_FONT_DIR` and a `logoSrc` it can read: the verify script embeds the logo as a data URI, because browser-relative paths resolve to nothing and on Windows a drive path is fetched as a URL (the logo silently drops out).
 - Slide row counts are capped (milestones 9, risks 6, actions 8, budget 8, deliverables 9/column) and render an explicit **"+N more"** line — never truncate silently. Budget **totals are computed across all rows**, not just the rendered ones, so the TOTAL line always reconciles with NetSuite.
 - **Run the verify script against a high-volume scenario, not just a tidy one.** Both production bugs above only appear once a table exceeds its cap or a project has a deep task tree — the original happy-path fixture rendered clean.
 - **`.ttf` is excluded from the auth middleware** in `proxy.ts`, alongside `.png`/`.webp`. Without that, react-pdf's font fetch can be redirected to the login page and fontkit gets an HTML body.

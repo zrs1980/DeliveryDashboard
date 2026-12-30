@@ -185,28 +185,38 @@ export interface StatusReport {
 }
 
 // ─── Loop Services deck palette ───────────────────────────────────────────────
-// Sampled from the July 2026 Oxide status deck (ppt/theme + slide fills) so the
-// generated PDF matches the template the PM already sends out.
+// Light theme in the loopservices.co brand (December 2026): white slides, deep
+// teal accents, Inter. Hex values are the site's own, from its Webflow
+// stylesheet's :root — --navy #155956 (which is a teal, despite the name),
+// --navy-halfs #347874, --dark #0a1f1e, --pin-stripe #f5f8f8, --body-display
+// #6e7488, plus #2a9590 / #b8e0de used across the page. The old dark-navy deck
+// hid the teal logo.
+//
+// Token NAMES are from the dark deck and kept so the PDF code didn't churn:
+// "navy" is the slide background, "textOn" the strongest text, "*Deep" the
+// light fill behind a status color. The status colors are darkened to stay
+// readable on white; they are RAG semantics, not brand.
 
 export const D = {
-  navy:       "#0A1628",   // slide background
-  navyDeep:   "#060E1F",   // cover background
-  card:       "#0D2247",   // panel fill
-  cardAlt:    "#1A3A6B",   // table header / nested fill
-  cardLine:   "#1E3A5F",   // panel border
-  accent:     "#3D6EC4",   // primary accent (headings, rules)
-  accentSoft: "#5B8DEF",   // secondary accent (bullets, links)
-  textOn:     "#FFFFFF",
-  textMut:    "#AEC0D6",
-  textDim:    "#8B9BB4",
-  textFaint:  "#D0DCEF",
-  green:      "#22C55E",
-  greenDeep:  "#12351F",
-  amber:      "#F5B942",
-  amberDeep:  "#3A2C0C",
-  red:        "#EF6461",
-  redDeep:    "#3A1614",
-  teal:       "#2E9E96",   // Loop Services logo teal
+  navy:       "#FFFFFF",   // slide background
+  navyDeep:   "#FFFFFF",   // cover background (teal side band drawn on top)
+  card:       "#F5F8F8",   // panel fill            — site --pin-stripe
+  cardAlt:    "#E4F2F1",   // table header / nested — tint of site #b8e0de
+  cardLine:   "#D3E6E4",   // panel border
+  accent:     "#155956",   // primary accent (rules, bands) — site --navy
+  accentSoft: "#347874",   // eyebrows, bullets, card titles — site --navy-halfs
+  textOn:     "#0A1F1E",   // strongest text        — site --dark
+  textMut:    "#4A5B5A",
+  textDim:    "#6E7488",   // captions, footers     — site --body-display
+  textFaint:  "#22312F",   // body copy
+  green:      "#15803D",
+  greenDeep:  "#E3F5E9",
+  amber:      "#B45309",
+  amberDeep:  "#FEF3DC",
+  red:        "#B42318",
+  redDeep:    "#FDE8E6",
+  teal:       "#2A9590",   // logo teal
+  tealLight:  "#B8E0DE",   // site light aqua
 } as const;
 
 // ─── Display helpers ──────────────────────────────────────────────────────────
