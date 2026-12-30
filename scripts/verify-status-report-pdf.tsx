@@ -15,13 +15,15 @@
  *     italic fontStyle in the overflow note, which react-pdf throws on because no
  *     italic weight is registered, and (b) the uncapped budget table.
  *
- * Writes ./status-report-check.pdf (the high-volume one — the harder case).
+ * Writes ./status-report-check.pdf and ./status-report-check.pptx (the
+ * high-volume one — the harder case).
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { deriveStatusReport, EMPTY_BASELINES, type Baselines } from "../lib/status-report-derive";
 import { StatusReportPdf } from "../components/reports/StatusReportPdf";
+import { buildStatusReportPptx } from "../components/reports/statusReportPptx";
 import { budgetTotals, fridayOf, mondayOf, toISODate, type StatusReport } from "../lib/status-report";
 import type { CUTask, Project } from "../lib/types";
 
@@ -236,6 +238,16 @@ async function main() {
     if (name === "high volume") writeFileSync(resolve("status-report-check.pdf"), buf);
   }
   console.log(`\n✓ wrote ${resolve("status-report-check.pdf")}`);
+
+  // The editable PowerPoint export, from the same two reports. The high-volume
+  // one must spill its long tables onto "(cont.)" slides rather than drop rows.
+  for (const [name, r] of [["typical", typical], ["high volume", heavy]] as const) {
+    const deck = await buildStatusReportPptx(r, logo);
+    const buf = (await deck.write({ outputType: "nodebuffer" })) as Buffer;
+    console.log(`✓ ${name.padEnd(12)} pptx ${buf.length.toLocaleString()} bytes`);
+    if (name === "high volume") writeFileSync(resolve("status-report-check.pptx"), buf);
+  }
+  console.log(`✓ wrote ${resolve("status-report-check.pptx")}`);
 }
 
 main().catch(err => { console.error("\n✗", err.message ?? err); process.exit(1); });

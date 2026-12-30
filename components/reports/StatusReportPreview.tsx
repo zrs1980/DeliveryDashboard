@@ -39,6 +39,22 @@ export function StatusReportPreview({
 
   const busy = instance.loading || stale;
 
+  // Editable PowerPoint. Built from the report data, not the PDF, so it doesn't
+  // wait on the preview. pptxgenjs is loaded only on click.
+  const [pptBusy, setPptBusy] = useState(false);
+  const [pptError, setPptError] = useState<string | null>(null);
+  const downloadPpt = async () => {
+    setPptBusy(true); setPptError(null);
+    try {
+      const { downloadStatusReportPptx } = await import("./statusReportPptx");
+      await downloadStatusReportPptx(report, reportFilename(report.meta).replace(/\.pdf$/, ".pptx"));
+    } catch (e) {
+      setPptError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPptBusy(false);
+    }
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
       {/* Toolbar */}
@@ -70,7 +86,19 @@ export function StatusReportPreview({
             </a>
           </>
         )}
+
+        <button
+          onClick={() => void downloadPpt()}
+          disabled={pptBusy}
+          title="Editable PowerPoint (.pptx) — opens in PowerPoint, Google Slides or Keynote"
+          style={{ padding: "8px 18px", borderRadius: 8, fontSize: 12, fontWeight: 700, background: C.surface, color: C.blue, border: `1px solid ${C.blue}`, cursor: pptBusy ? "wait" : "pointer", opacity: pptBusy ? 0.6 : 1, fontFamily: "inherit" }}
+        >
+          {pptBusy ? "Building PPT…" : "↓ Download PPT"}
+        </button>
       </div>
+      {pptError && (
+        <div style={{ fontSize: 12, color: C.red, marginBottom: 8 }}>PowerPoint export failed: {pptError}</div>
+      )}
 
       {/* Preview */}
       <div style={{ flex: 1, minHeight: 0, borderRadius: 10, overflow: "hidden", border: `1px solid ${C.border}`, background: "#1A1A1A", position: "relative" }}>

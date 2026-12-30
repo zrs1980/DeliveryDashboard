@@ -1394,7 +1394,7 @@ Supports the PMO cadence: a Tuesday status call with the customer, then the repo
 2. **Draft** — `POST /api/pm/status-report/draft` has Claude write the narrative (key message, accomplishments, risk assessment, action items). Runs automatically so the PM doesn't need an extra click.
 3. **Edit** — 8-step wizard (`StatusReportWizard`); every field editable.
 4. **Refine** — `POST /api/pm/status-report/refine` is the Claude chat rail. Free-form instructions return a validated patch.
-5. **Export** — `StatusReportPdf` renders an 8-slide 16:9 PDF client-side via `@react-pdf/renderer`; preview and download are the same document.
+5. **Export** — `StatusReportPdf` renders an 8-slide 16:9 PDF client-side via `@react-pdf/renderer`; preview and download are the same document. **Download PPT** builds an editable `.pptx` of the same slides with `pptxgenjs` (`components/reports/statusReportPptx.ts`, loaded on click) — native text boxes and tables, same `D` palette, logo and teal band (a slide master, so continuation slides get them). Differences on purpose: **Arial, not Inter** (a .pptx can not carry its font and Inter is rarely installed, so PowerPoint would substitute and reflow); **long tables continue on "(cont.)" slides** instead of "+N more", chunked in code rather than pptxgenjs `autoPage`. ⚠ pptxgenjs text-box `margin` is in **points**, table-cell `margin` in **inches**. Verified December 2026 by opening the generated deck in PowerPoint (no repair prompt) and exporting every slide.
 6. **Save** — `POST /api/pm/status-report` upserts the snapshot on `(project_ns_id, week_ending)`.
 
 ### Report sections
@@ -1410,7 +1410,8 @@ Cover · Quick Recap (status + phase tracker + accomplishments) · Deliverables 
   status-report-ai.ts        → Claude tool schema, applyPatch() validation, prompt context
 /components/reports
   StatusReportPdf.tsx        → the 8-slide PDF deck
-  StatusReportPreview.tsx    → usePDF preview + download (loaded via next/dynamic ssr:false)
+  StatusReportPreview.tsx    → usePDF preview + download PDF / download PPT (loaded via next/dynamic ssr:false)
+  statusReportPptx.ts        → editable PowerPoint export (pptxgenjs, dynamic import on click)
 /components/dashboard
   StatusReportWizard.tsx     → wizard + Claude rail
 /app/api/pm/status-report/   → route.ts (save/list), generate/, draft/, refine/
