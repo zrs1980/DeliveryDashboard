@@ -58,6 +58,18 @@ async function readIdeas(id?: number): Promise<IntakeIdea[]> {
 const fail = (where: string, err: unknown) => {
   console.error(`[/api/intake-ideas ${where}]`, err);
   const msg = err instanceof Error ? err.message : "Unknown error";
+  // Checked first: NetSuite's permission text also says "custom record type",
+  // which would otherwise read as "the record doesn't exist".
+  if (/INSUFFICIENT_PERMISSION|Permission Violation/i.test(msg)) {
+    return NextResponse.json(
+      {
+        error: "NetSuite refused: the dashboard's integration role doesn't have enough permission on the Intake Ideas " +
+          "record type. Give that role Full access to it (the record type's Permissions subtab, or the role's " +
+          `Permissions → Custom Record subtab). (${msg})`,
+      },
+      { status: 403 },
+    );
+  }
   return NextResponse.json(
     {
       error: /record type|field|column|unknown identifier|invalid|not found|INVALID_SEARCH/i.test(msg)
