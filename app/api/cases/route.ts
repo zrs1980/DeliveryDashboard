@@ -5,11 +5,22 @@ import { fetchCustomerProjectIndex } from "@/lib/cs-customers";
 
 export const revalidate = 0;
 
+// SuiteQL (Oracle underneath) rejects an IN list over 1000 values, and this
+// account has more cases than that — split every id list before it reaches IN.
+const IN_BATCH = 900;
+function batches<T>(items: T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += IN_BATCH) out.push(items.slice(i, i + IN_BATCH));
+  return out;
+}
+
 export async function GET() {
   try {
     // JOIN customer table for company name (BUILTIN.DF on company/assigned returns raw IDs in SuiteQL).
     // assigned_id is the raw employee FK — mapped server-side via the live roster.
-    const rows = await runSuiteQL<{
+    // runSuiteQLAll, not runSuiteQL: one page is capped at 1000 rows and the
+    // account has more cases than that, so the list stopped at exactly 1000.
+    const rows = await runSuiteQLAll<{
       id: string;
       casenumber: string;
       title: string;
@@ -46,17 +57,19 @@ export async function GET() {
     let lastNoteMap: Record<string, string> = {};
     try {
       if (rows.length > 0) {
-        const caseIds = rows.map(r => r.id).join(", ");
-        const msgs = await runSuiteQL<{
-          supportcase: string;
-          note: string;
-          notedate: string;
-        }>(`
-          SELECT scm.supportcase, scm.note, scm.notedate
-          FROM supportcasemessage scm
-          WHERE scm.supportcase IN (${caseIds})
-          ORDER BY scm.supportcase, scm.notedate DESC
-        `);
+        const msgs: { supportcase: string; note: string; notedate: string }[] = [];
+        for (const ids of batches(rows.map(r => r.id))) {
+          msgs.push(...await runSuiteQL<{
+            supportcase: string;
+            note: string;
+            notedate: string;
+          }>(`
+            SELECT scm.supportcase, scm.note, scm.notedate
+            FROM supportcasemessage scm
+            WHERE scm.supportcase IN (${ids.join(", ")})
+            ORDER BY scm.supportcase, scm.notedate DESC
+          `));
+        }
 
         // Keep only the first (most recent) message per case
         for (const m of msgs) {
@@ -78,10 +91,13 @@ export async function GET() {
     let authorizedError: string | null = null;
     if (rows.length > 0) {
       try {
-        const auth = await runSuiteQLAll<{ id: string }>(`
-          SELECT id FROM supportcase
-          WHERE id IN (${rows.map(r => r.id).join(", ")}) AND custevent_authorized_contact = 'T'
-        `);
+        const auth: { id: string }[] = [];
+        for (const ids of batches(rows.map(r => r.id))) {
+          auth.push(...await runSuiteQLAll<{ id: string }>(`
+            SELECT id FROM supportcase
+            WHERE id IN (${ids.join(", ")}) AND custevent_authorized_contact = 'T'
+          `));
+        }
         authorizedIds = new Set(auth.map(a => String(a.id)));
       } catch (e) {
         authorizedError = `Can't read custevent_authorized_contact on the case record: ${e instanceof Error ? e.message : String(e)}`;

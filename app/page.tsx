@@ -13,7 +13,7 @@ import { ProjectMetrics } from "@/components/dashboard/ProjectMetrics";
 import { TimeAnalysis } from "@/components/dashboard/TimeAnalysis";
 import { DeliveryTimeArea } from "@/components/dashboard/DeliveryTimeArea";
 import { ConsultantView } from "@/components/dashboard/ConsultantView";
-import { CasesView } from "@/components/dashboard/CasesView";
+import { CasesView, isClosedCase } from "@/components/dashboard/CasesView";
 import { AiInsights } from "@/components/dashboard/AiInsights";
 import { CalendarView } from "@/components/dashboard/CalendarView";
 import { MeetingsView } from "@/components/dashboard/MeetingsView";
@@ -308,6 +308,8 @@ export default function DashboardPage() {
   }, []);
 
   const { projects, phases, cases, allocations, consultantRoster, updatedAt } = data;
+  // Sidebar badge: open cases only. cases holds closed ones too (the Cases tab lists both).
+  const openCaseCount = cases.filter(c => !isClosedCase(c)).length;
 
   const totalOverdue = projects.reduce((s, p) => s + p.tasks.filter(t => {
     // Counts "supplied" as finished as well, which isOverdueTask deliberately
@@ -515,9 +517,9 @@ export default function DashboardPage() {
               >
                 <span style={{ fontSize: 15, flexShrink: 0, width: sidebarOpen ? "auto" : 52, textAlign: "center" }}>{t.icon}</span>
                 {sidebarOpen && <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{t.label}</span>}
-                {sidebarOpen && t.id === "cases" && cases.length > 0 && (
-                  <span style={{ fontSize: 10, background: "rgba(59,130,246,0.2)", color: "#60A5FA", borderRadius: 10, padding: "1px 6px", fontWeight: 700, marginLeft: "auto" }}>
-                    {cases.length}
+                {sidebarOpen && t.id === "cases" && openCaseCount > 0 && (
+                  <span title="Open cases" style={{ fontSize: 10, background: "rgba(59,130,246,0.2)", color: "#60A5FA", borderRadius: 10, padding: "1px 6px", fontWeight: 700, marginLeft: "auto" }}>
+                    {openCaseCount}
                   </span>
                 )}
               </button>

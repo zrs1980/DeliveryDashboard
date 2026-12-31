@@ -30,7 +30,8 @@ const NS_CASE_URL = (id: string) =>
   `https://3550424.app.netsuite.com/app/crm/support/supportcase.nl?id=${id}&whence=`;
 
 const CLOSED_STATUSES = ["closed", "resolved"];
-function isClosedCase(c: NSCase): boolean {
+// Exported: the sidebar's Cases badge counts open cases by this same rule.
+export function isClosedCase(c: NSCase): boolean {
   return CLOSED_STATUSES.some(s => c.status.toLowerCase().includes(s));
 }
 
