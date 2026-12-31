@@ -146,7 +146,7 @@ function groupAndCount(arr: NSCase[], key: (c: NSCase) => string): Array<{ label
 
 // ─── Sorting helpers ──────────────────────────────────────────────────────────
 
-type SortKey = "caseNumber" | "title" | "company" | "priority" | "status" | "assigned" | "lastModified" | "age";
+type SortKey = "caseNumber" | "title" | "company" | "priority" | "status" | "assigned" | "sinceUpdate" | "age";
 type SortDir = "asc" | "desc";
 
 function priorityRank(priority: string): number {
@@ -166,7 +166,7 @@ function sortCases(cases: NSCase[], key: SortKey, dir: SortDir): NSCase[] {
       case "priority":     cmp = priorityRank(a.priority) - priorityRank(b.priority); break;
       case "status":       cmp = a.status.localeCompare(b.status); break;
       case "assigned":     cmp = a.assigned.localeCompare(b.assigned); break;
-      case "lastModified": cmp = new Date(a.lastModified).getTime() - new Date(b.lastModified).getTime(); break;
+      case "sinceUpdate":  cmp = ageDays(a.lastModified) - ageDays(b.lastModified); break;
       case "age": {
         cmp = (Date.now() - new Date(a.createdDate).getTime()) - (Date.now() - new Date(b.createdDate).getTime());
         break;
@@ -195,8 +195,9 @@ export function CasesView({ cases, loading = false, error = null }: Props) {
   const [filterAssign,  setFilterAssign]  = useState("All");
   const [filterCompany, setFilterCompany] = useState("All");
   const [filterStatus,  setFilterStatus]  = useState("All");
-  const [sortKey,       setSortKey]       = useState<SortKey>("lastModified");
-  const [sortDir,       setSortDir]       = useState<SortDir>("desc");
+  const [sortKey,       setSortKey]       = useState<SortKey>("sinceUpdate");
+  // asc = most recently updated first (what the list opened on before).
+  const [sortDir,       setSortDir]       = useState<SortDir>("asc");
   const [showAnalytics, setShowAnalytics] = useState(true);
 
   // ── Open / closed split ────────────────────────────────────────────────────
@@ -273,7 +274,7 @@ export function CasesView({ cases, loading = false, error = null }: Props) {
   // ── Sort helpers ───────────────────────────────────────────────────────────
   function handleSort(key: SortKey) {
     if (sortKey === key) setSortDir(d => d === "asc" ? "desc" : "asc");
-    else { setSortKey(key); setSortDir(key === "lastModified" || key === "age" ? "desc" : "asc"); }
+    else { setSortKey(key); setSortDir(key === "sinceUpdate" || key === "age" ? "desc" : "asc"); }
   }
   function sortIndicator(key: SortKey) {
     if (sortKey !== key) return <span style={{ color: C.mid, marginLeft: 4 }}>⇅</span>;
@@ -451,7 +452,7 @@ export function CasesView({ cases, loading = false, error = null }: Props) {
                   <th style={thStyle} onClick={() => handleSort("priority")}>Priority{sortIndicator("priority")}</th>
                   <th style={thStyle} onClick={() => handleSort("status")}>Status{sortIndicator("status")}</th>
                   <th style={thStyle} onClick={() => handleSort("assigned")}>Assigned{sortIndicator("assigned")}</th>
-                  <th style={{ ...thStyle, whiteSpace: "nowrap" }} onClick={() => handleSort("lastModified")}>Last Modified{sortIndicator("lastModified")}</th>
+                  <th style={{ ...thStyle, whiteSpace: "nowrap" }} onClick={() => handleSort("sinceUpdate")}>Days Last Update{sortIndicator("sinceUpdate")}</th>
                   <th style={thStyle} onClick={() => handleSort("age")}>Age{sortIndicator("age")}</th>
                   <th style={{ ...thStyle, minWidth: 220, cursor: "default" }}>Last Note</th>
                 </tr>
@@ -467,6 +468,9 @@ export function CasesView({ cases, loading = false, error = null }: Props) {
                   const rowBg       = i % 2 === 0 ? C.surface : C.alt;
                   const age         = ageDays(c.createdDate);
                   const ageColor    = age > 30 ? C.red : age > 14 ? C.yellow : C.textMid;
+                  // Days since the case record last changed (NetSuite lastmodifieddate).
+                  const sinceUpd    = ageDays(c.lastModified);
+                  const updColor    = sinceUpd > 14 ? C.red : sinceUpd > 7 ? C.yellow : C.textMid;
                   const isUnassigned = !c.assigned || c.assigned === "Unassigned" || c.assigned.trim() === "";
 
                   return (
@@ -509,8 +513,12 @@ export function CasesView({ cases, loading = false, error = null }: Props) {
                         )}
                       </td>
 
-                      {/* Last Modified */}
-                      <td style={{ ...tdStyle, fontSize: 12, color: C.textMid, whiteSpace: "nowrap" }}>{fmtDate(c.lastModified)}</td>
+                      {/* Days Last Update */}
+                      <td style={{ ...tdStyle, whiteSpace: "nowrap" }} title={c.lastModified ? `Last updated ${fmtDate(c.lastModified)}` : undefined}>
+                        <span style={{ fontFamily: C.mono, fontSize: 12, fontWeight: sinceUpd > 7 ? 700 : 400, color: updColor }}>
+                          {isNaN(sinceUpd) ? "—" : sinceUpd <= 0 ? "Today" : `${sinceUpd}d`}
+                        </span>
+                      </td>
 
                       {/* Age */}
                       <td style={{ ...tdStyle, whiteSpace: "nowrap" }}>

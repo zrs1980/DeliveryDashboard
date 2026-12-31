@@ -62,7 +62,7 @@ const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   // "consultant" (My Work) is hidden from the nav, not removed — its Tab id and
   // render branch stay, so restoring it is putting this line back:
   //   { id: "consultant",  label: "My Work",         icon: "👤" },
-  { id: "cases",      label: "Cases",       icon: "🎫" },
+  { id: "cases",      label: "Support Cases", icon: "🎫" },
   { id: "intake-ideas", label: "Intake Ideas", icon: "💡" },
   // "calendar" is hidden from the nav (Nov 2026), not removed — restore with:
   //   { id: "calendar",   label: "Calendar",    icon: "📅" },
