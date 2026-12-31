@@ -13,7 +13,7 @@ import { ProjectMetrics } from "@/components/dashboard/ProjectMetrics";
 import { TimeAnalysis } from "@/components/dashboard/TimeAnalysis";
 import { DeliveryTimeArea } from "@/components/dashboard/DeliveryTimeArea";
 import { ConsultantView } from "@/components/dashboard/ConsultantView";
-import { CasesView, isClosedCase } from "@/components/dashboard/CasesView";
+import { CasesView, isClosedCase, type CaseUpdate } from "@/components/dashboard/CasesView";
 import { AiInsights } from "@/components/dashboard/AiInsights";
 import { CalendarView } from "@/components/dashboard/CalendarView";
 import { MeetingsView } from "@/components/dashboard/MeetingsView";
@@ -46,6 +46,9 @@ interface NSCase {
   assigned: string;
   createdDate: string;
   lastModified: string;
+  statusId?: string | null;
+  priorityId?: string | null;
+  assignedId?: string | null;
 }
 
 type Tab = "projects" | "tasks" | "resources" | "delivery-time" | "time" | "mgr-review" | "consultant" | "cases" | "calendar" | "wiki" | "service-requests" | "employee" | "customers" | "utilization" | "projectMgmt" | "mgr-pto" | "meetings" | "fireflies" | "cs" | "crm" | "intake-ideas";
@@ -309,6 +312,10 @@ export default function DashboardPage() {
   const { projects, phases, cases, allocations, consultantRoster, updatedAt } = data;
   // Sidebar badge: open cases only. cases holds closed ones too (the Cases tab lists both).
   const openCaseCount = cases.filter(c => !isClosedCase(c)).length;
+  // A case edited on the Support Cases tab, as NetSuite holds it after the write.
+  const applyCaseUpdate = useCallback((u: CaseUpdate) => {
+    setData(d => ({ ...d, cases: d.cases.map(c => (c.id === u.id ? { ...c, ...u } : c)) }));
+  }, []);
 
   const totalOverdue = projects.reduce((s, p) => s + p.tasks.filter(t => {
     // Counts "supplied" as finished as well, which isOverdueTask deliberately
@@ -831,7 +838,7 @@ export default function DashboardPage() {
           <div style={{ background: "#fff", borderRadius: 12, border: `1px solid ${C.border}`, boxShadow: "0 2px 12px rgba(0,0,0,0.05)", padding: "20px 22px" }}>
             <div style={{ fontWeight: 700, fontSize: 15, color: C.text, marginBottom: 4 }}>Support Cases</div>
             <div style={{ fontSize: 12, color: C.textSub, marginBottom: 18 }}>Open cases from NetSuite — support desk manager view.</div>
-            <CasesView cases={cases} error={casesError} />
+            <CasesView cases={cases} error={casesError} onCaseUpdated={applyCaseUpdate} />
           </div>
         )}
 

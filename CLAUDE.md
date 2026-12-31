@@ -3346,6 +3346,16 @@ a 503 means `CRON_SECRET` is unset; a 307 means the deploy predates the `proxy.t
   replies are out of reach. `supportcase.incomingmessage` holds the opening message only —
   enough for a pain point, not a resolution. The REST Record API is the fallback if replies
   are ever needed.
+- **Support Cases tab edits priority, status and assignee inline** (`EditableCell` in
+  `CasesView.tsx` → `PATCH /api/cases/[id]` → `lib/support-case-edit.ts`). Any signed-in
+  user can edit; the write goes through the integration user, so NetSuite's system notes
+  show that user and the route logs the editor's email instead. Every PATCH is read back
+  with SuiteQL and a field NetSuite silently ignored comes back as a 502, never as saved.
+  Dropdowns come from `GET /api/cases/options`: `supportcasestatus` / `supportcasepriority`
+  (falling back to the values existing cases use) and active employees with
+  `issupportrep = 'T'`, the only people NetSuite accepts in `supportcase.assigned` (falling
+  back to the roster). `/api/cases` returns the raw `statusId` / `priorityId` / `assignedId`
+  the editors need. Setting a closed status drops the case off the open list immediately.
 - **Case bodies are full Outlook HTML email and ~89% of the volume is disposable.** Yield
   Engineering's 142 cases carry **3,033,670** raw characters; stripping markup and quoted
   replies leaves 333k. Without that reduction a single customer's corpus does not fit a

@@ -25,7 +25,9 @@ export async function GET() {
       casenumber: string;
       title: string;
       status: string;
+      status_id: string | null;
       priority: string;
+      priority_id: string | null;
       cust_name: string;
       company_id: string | null;
       assigned_id: string;
@@ -38,6 +40,9 @@ export async function GET() {
         sc.title,
         BUILTIN.DF(sc.status)   AS status,
         BUILTIN.DF(sc.priority) AS priority,
+        -- Raw ids for the Support Cases inline editors (PATCH /api/cases/[id]).
+        sc.status               AS status_id,
+        sc.priority             AS priority_id,
         e.altname               AS cust_name,
         -- The id, not just the label. sc.company is a customer id OR a job id
         -- (596 of 1080 are jobs), and dropping it meant a case could never be
@@ -109,6 +114,9 @@ export async function GET() {
         title:        r.title || "(No title)",
         status:       r.status  || "Unknown",
         priority:     r.priority || "—",
+        statusId:     r.status_id != null ? String(r.status_id) : null,
+        priorityId:   r.priority_id != null ? String(r.priority_id) : null,
+        assignedId:   r.assigned_id ? String(r.assigned_id) : null,
         stage:        "",
         company:      r.cust_name || "—",
         // Raw supportcase.company (customer OR job) — lets the Tasks tab match a

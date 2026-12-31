@@ -1,5 +1,5 @@
 "use client";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { C } from "@/lib/constants";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -15,13 +15,35 @@ interface NSCase {
   assigned: string;
   createdDate: string;
   lastModified: string;
+  /** Raw NetSuite ids — what the inline editors select and send. */
+  statusId?: string | null;
+  priorityId?: string | null;
+  assignedId?: string | null;
+}
+
+/** What PATCH /api/cases/[id] returns: the case as NetSuite holds it after the write. */
+export interface CaseUpdate {
+  id: string;
+  status: string;
+  statusId: string | null;
+  priority: string;
+  priorityId: string | null;
+  assigned: string;
+  assignedId: string | null;
+  lastModified: string;
 }
 
 interface Props {
   cases: NSCase[];
   loading?: boolean;
   error?: string | null;
+  /** Called with the saved values so the page's case list (and sidebar count) follow. */
+  onCaseUpdated?: (u: CaseUpdate) => void;
 }
+
+type EditField = "priority" | "status" | "assigned";
+interface CaseOption { id: string; name: string }
+interface EditOptions { statuses: CaseOption[]; priorities: CaseOption[]; assignees: CaseOption[]; notes: string[] }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -49,6 +71,49 @@ const CASE_STATUS_STYLES: Record<string, { bg: string; color: string; bd: string
 
 function caseStatusStyle(status: string) {
   return CASE_STATUS_STYLES[status.toLowerCase()] ?? { bg: C.alt, color: C.textMid, bd: C.border };
+}
+
+/**
+ * A badge that turns into a dropdown on click and saves to NetSuite on change.
+ * Escape or clicking away cancels without saving.
+ */
+function EditableCell({ editing, saving, disabled, options, value, allowEmpty, onOpen, onCancel, onPick, children }: {
+  editing: boolean; saving: boolean; disabled: boolean;
+  options: CaseOption[] | null; value: string; allowEmpty?: string;
+  onOpen: () => void; onCancel: () => void; onPick: (id: string) => void;
+  children: React.ReactNode;
+}) {
+  if (saving) return <span style={{ fontSize: 11, color: C.textSub, fontStyle: "italic" }}>Saving…</span>;
+  if (editing) {
+    if (!options) return <span style={{ fontSize: 11, color: C.textSub, fontStyle: "italic" }}>Loading…</span>;
+    // The current value may be missing from the list (e.g. an inactive status); keep it selectable as-is.
+    return (
+      <select
+        autoFocus
+        value={value}
+        onChange={e => { if (e.target.value !== value) onPick(e.target.value); else onCancel(); }}
+        onBlur={onCancel}
+        onKeyDown={e => { if (e.key === "Escape") onCancel(); }}
+        style={{ fontSize: 12, padding: "3px 6px", borderRadius: 5, border: `1px solid ${C.blue}`, background: C.surface, color: C.text, fontFamily: C.font, maxWidth: 200 }}
+      >
+        {allowEmpty !== undefined && <option value="">{allowEmpty}</option>}
+        {value && !options.some(o => o.id === value) && <option value={value}>(current)</option>}
+        {options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+      </select>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      disabled={disabled}
+      title={disabled ? undefined : "Click to change in NetSuite"}
+      style={{ background: "none", border: "none", padding: 0, cursor: disabled ? "default" : "pointer", fontFamily: C.font, textAlign: "left" }}
+    >
+      {children}
+      {!disabled && <span style={{ marginLeft: 4, fontSize: 9, color: C.mid }}>▾</span>}
+    </button>
+  );
 }
 
 // ─── Shared styles ────────────────────────────────────────────────────────────
@@ -188,7 +253,70 @@ function fmtDate(dateStr: string): string {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-export function CasesView({ cases, loading = false, error = null }: Props) {
+export function CasesView({ cases, loading = false, error = null, onCaseUpdated }: Props) {
+  // ── Inline editing (priority / status / assignee → NetSuite) ───────────────
+  const [editing,   setEditing]   = useState<{ id: string; field: EditField } | null>(null);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [options,   setOptions]   = useState<EditOptions | null>(null);
+  const optionsLoad = useRef<Promise<void> | null>(null);
+  const canEdit = !!onCaseUpdated;
+
+  function loadOptions() {
+    if (options || optionsLoad.current) return;
+    optionsLoad.current = fetch("/api/cases/options")
+      .then(async r => {
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error ?? `HTTP ${r.status}`);
+        setOptions(d as EditOptions);
+      })
+      .catch(e => {
+        setEditError(`Couldn't load the NetSuite lists: ${e instanceof Error ? e.message : String(e)}`);
+        setEditing(null);
+      })
+      .finally(() => { optionsLoad.current = null; });
+  }
+
+  function openEditor(id: string, field: EditField) {
+    setEditError(null);
+    setEditing({ id, field });
+    loadOptions();
+  }
+
+  async function saveEdit(c: NSCase, field: EditField, value: string) {
+    setEditing(null);
+    const key = `${c.id}:${field}`;
+    setSavingKey(key);
+    setEditError(null);
+    const body = field === "status"   ? { statusId: value }
+               : field === "priority" ? { priorityId: value }
+               :                        { assignedId: value === "" ? null : value };
+    try {
+      const r = await fetch(`/api/cases/${c.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error ?? `HTTP ${r.status}`);
+      onCaseUpdated?.(d.case as CaseUpdate);
+    } catch (e) {
+      setEditError(`Case #${c.caseNumber}: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSavingKey(k => (k === key ? null : k));
+    }
+  }
+
+  const cellProps = (c: NSCase, field: EditField) => ({
+    editing: editing?.id === c.id && editing.field === field,
+    saving: savingKey === `${c.id}:${field}`,
+    // Without the raw id the current value can't be shown in the dropdown — read-only until reload.
+    disabled: !canEdit || (field === "status" && !c.statusId) || (field === "priority" && !c.priorityId),
+    onOpen: () => openEditor(c.id, field),
+    onCancel: () => setEditing(null),
+    onPick: (v: string) => saveEdit(c, field, v),
+  });
+
   const [search,        setSearch]        = useState("");
   const [filterPrio,    setFilterPrio]    = useState("All");
   const [filterAssign,  setFilterAssign]  = useState("All");
@@ -434,6 +562,16 @@ export function CasesView({ cases, loading = false, error = null }: Props) {
         </span>
       </div>
 
+      {editError && (
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 10, background: C.redBg, border: `1px solid ${C.redBd}`, borderRadius: 8, padding: "10px 14px", marginBottom: 12, color: C.red, fontSize: 12 }}>
+          <span style={{ flex: 1 }}>⚠ Not saved to NetSuite. {editError}</span>
+          <button onClick={() => setEditError(null)} style={{ background: "none", border: "none", color: C.red, cursor: "pointer", fontSize: 14, lineHeight: 1 }} aria-label="Dismiss">×</button>
+        </div>
+      )}
+      {options && options.notes.length > 0 && (
+        <div style={{ fontSize: 11, color: C.textSub, marginBottom: 8 }}>Note: {options.notes.join("; ")}.</div>
+      )}
+
       {/* ── Table ───────────────────────────────────────────────────────────── */}
       {openCases.length === 0 ? (
         <div style={{ padding: "48px 24px", textAlign: "center", color: C.textSub, background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 14 }}>
@@ -495,20 +633,30 @@ export function CasesView({ cases, loading = false, error = null }: Props) {
                       <td style={{ ...tdStyle, fontSize: 12, color: C.textMid, whiteSpace: "nowrap" }}>{c.company || "—"}</td>
 
                       {/* Priority */}
-                      <td style={tdStyle}><PriorityBadge priority={c.priority} /></td>
+                      <td style={{ ...tdStyle, whiteSpace: "nowrap" }}>
+                        <EditableCell {...cellProps(c, "priority")} options={options?.priorities ?? null} value={c.priorityId ?? ""}>
+                          <PriorityBadge priority={c.priority} />
+                        </EditableCell>
+                      </td>
 
                       {/* Status */}
-                      <td style={tdStyle}><StatusBadge status={c.status} /></td>
+                      <td style={{ ...tdStyle, whiteSpace: "nowrap" }}>
+                        <EditableCell {...cellProps(c, "status")} options={options?.statuses ?? null} value={c.statusId ?? ""}>
+                          <StatusBadge status={c.status} />
+                        </EditableCell>
+                      </td>
 
                       {/* Assigned */}
                       <td style={{ ...tdStyle, whiteSpace: "nowrap" }}>
-                        {isUnassigned ? (
-                          <span style={{ fontSize: 11, fontWeight: 600, color: C.orange, background: C.orangeBg, border: `1px solid ${C.orangeBd}`, borderRadius: 3, padding: "2px 6px" }}>
-                            Unassigned
-                          </span>
-                        ) : (
-                          <span style={{ fontSize: 12, color: C.textMid }}>{c.assigned}</span>
-                        )}
+                        <EditableCell {...cellProps(c, "assigned")} options={options?.assignees ?? null} value={c.assignedId ?? ""} allowEmpty="Unassigned">
+                          {isUnassigned ? (
+                            <span style={{ fontSize: 11, fontWeight: 600, color: C.orange, background: C.orangeBg, border: `1px solid ${C.orangeBd}`, borderRadius: 3, padding: "2px 6px" }}>
+                              Unassigned
+                            </span>
+                          ) : (
+                            <span style={{ fontSize: 12, color: C.textMid }}>{c.assigned}</span>
+                          )}
+                        </EditableCell>
                       </td>
 
                       {/* Days Last Update */}
