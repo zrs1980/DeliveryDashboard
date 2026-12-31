@@ -46,7 +46,6 @@ interface NSCase {
   assigned: string;
   createdDate: string;
   lastModified: string;
-  lastNote?: string;
 }
 
 type Tab = "projects" | "tasks" | "resources" | "delivery-time" | "time" | "mgr-review" | "consultant" | "cases" | "calendar" | "wiki" | "service-requests" | "employee" | "customers" | "utilization" | "projectMgmt" | "mgr-pto" | "meetings" | "fireflies" | "cs" | "crm" | "intake-ideas";

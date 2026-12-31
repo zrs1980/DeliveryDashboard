@@ -15,7 +15,6 @@ interface NSCase {
   assigned: string;
   createdDate: string;
   lastModified: string;
-  lastNote?: string;
 }
 
 interface Props {
@@ -454,13 +453,12 @@ export function CasesView({ cases, loading = false, error = null }: Props) {
                   <th style={thStyle} onClick={() => handleSort("assigned")}>Assigned{sortIndicator("assigned")}</th>
                   <th style={{ ...thStyle, whiteSpace: "nowrap" }} onClick={() => handleSort("sinceUpdate")}>Days Last Update{sortIndicator("sinceUpdate")}</th>
                   <th style={thStyle} onClick={() => handleSort("age")}>Age{sortIndicator("age")}</th>
-                  <th style={{ ...thStyle, minWidth: 220, cursor: "default" }}>Last Note</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={9} style={{ ...tdStyle, textAlign: "center", color: C.textSub, padding: "32px 12px" }}>
+                    <td colSpan={8} style={{ ...tdStyle, textAlign: "center", color: C.textSub, padding: "32px 12px" }}>
                       No cases match the current filters.
                     </td>
                   </tr>
@@ -525,17 +523,6 @@ export function CasesView({ cases, loading = false, error = null }: Props) {
                         <span style={{ fontFamily: C.mono, fontSize: 12, fontWeight: age > 14 ? 700 : 400, color: ageColor }}>
                           {isNaN(age) ? "—" : `${age}d`}
                         </span>
-                      </td>
-
-                      {/* Last Note */}
-                      <td style={{ ...tdStyle, maxWidth: 280 }}>
-                        {c.lastNote ? (
-                          <span title={c.lastNote} style={{ fontSize: 11, color: C.textMid, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                            {c.lastNote}
-                          </span>
-                        ) : (
-                          <span style={{ color: C.mid, fontSize: 11 }}>—</span>
-                        )}
                       </td>
 
                     </tr>

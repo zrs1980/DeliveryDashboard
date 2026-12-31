@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { runSuiteQL, runSuiteQLAll } from "@/lib/netsuite";
+import { runSuiteQLAll } from "@/lib/netsuite";
 import { getStaffRoster, nameFor } from "@/lib/roster";
 import { fetchCustomerProjectIndex } from "@/lib/cs-customers";
 
@@ -53,34 +53,8 @@ export async function GET() {
       ORDER BY sc.lastmodifieddate DESC
     `);
 
-    // Fetch latest message per case (best-effort — silently skip if table unavailable)
-    let lastNoteMap: Record<string, string> = {};
-    try {
-      if (rows.length > 0) {
-        const msgs: { supportcase: string; note: string; notedate: string }[] = [];
-        for (const ids of batches(rows.map(r => r.id))) {
-          msgs.push(...await runSuiteQL<{
-            supportcase: string;
-            note: string;
-            notedate: string;
-          }>(`
-            SELECT scm.supportcase, scm.note, scm.notedate
-            FROM supportcasemessage scm
-            WHERE scm.supportcase IN (${ids.join(", ")})
-            ORDER BY scm.supportcase, scm.notedate DESC
-          `));
-        }
-
-        // Keep only the first (most recent) message per case
-        for (const m of msgs) {
-          if (!lastNoteMap[m.supportcase]) {
-            lastNoteMap[m.supportcase] = m.note ?? "";
-          }
-        }
-      }
-    } catch {
-      // supportcasemessage unavailable — continue without last notes
-    }
+    // No "last note": supportcasemessage is not queryable in SuiteQL ("Invalid
+    // search type"), so that lookup always came back empty. Removed with its column.
 
     // Authorized contact (custevent_authorized_contact, a checkbox on the case):
     // ticked = submitted by an authorized contact. Read on its own so a missing
@@ -146,7 +120,6 @@ export async function GET() {
         authorizedContact: authorizedIds ? authorizedIds.has(String(r.id)) : null,
         createdDate:  r.createddate,
         lastModified: r.lastmodifieddate,
-        lastNote:     lastNoteMap[r.id] || "",
       };
     });
 
